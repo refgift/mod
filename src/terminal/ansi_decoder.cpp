@@ -168,6 +168,11 @@ void AnsiDecoder::emit_single_byte(unsigned char b, Modifiers mods, std::vector<
         out.emplace_back(KeyEvent{KeyCode::Backspace, 0, mods});
         return;
     }
+    if (b == 0x1D) {
+        mods.ctrl = true;
+        out.emplace_back(KeyEvent{KeyCode::Char, U']', mods});
+        return;
+    }
     if (b == 0x1F) {
         mods.ctrl = true;
         out.emplace_back(KeyEvent{KeyCode::Char, U'/', mods});

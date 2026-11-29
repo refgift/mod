@@ -17,6 +17,14 @@ std::string_view sgr_for_quality(Quality q) noexcept {
         case Quality::StatusBar:     return "\x1b[0;7m";
         case Quality::StatusMessage: return "\x1b[0;1;33m";
         case Quality::Match:         return "\x1b[0;30;43m";
+        // 6 distinct high-contrast ANSI bright foreground colors for cyclic nesting depth
+        case Quality::Nest1:         return "\x1b[0;1;94m"; // Bright Blue
+        case Quality::Nest2:         return "\x1b[0;1;96m"; // Bright Cyan
+        case Quality::Nest3:         return "\x1b[0;1;92m"; // Bright Green
+        case Quality::Nest4:         return "\x1b[0;1;93m"; // Bright Yellow
+        case Quality::Nest5:         return "\x1b[0;1;95m"; // Bright Magenta
+        case Quality::Nest6:         return "\x1b[0;1;91m"; // Bright Red
+        case Quality::Mismatch:      return "\x1b[0;1;97;41m"; // Bold White on Red
         case Quality::Count:         break;
     }
     return "\x1b[0m";

@@ -14,6 +14,13 @@ enum class Quality : std::uint8_t {
     StatusBar,
     StatusMessage,
     Match,
+    Nest1,
+    Nest2,
+    Nest3,
+    Nest4,
+    Nest5,
+    Nest6,
+    Mismatch,
     Count,
 };
 

@@ -16,6 +16,7 @@ struct CliArgs {
     std::optional<std::filesystem::path> file;
     std::optional<std::size_t> line;
     std::optional<std::size_t> col;
+    std::optional<bool> colorize;
     bool show_help = false;
     bool show_version = false;
 };
@@ -43,6 +44,14 @@ CliArgs parse_cli(int argc, char* argv[]) {
         if (a == "-v" || a == "--version") {
             args.show_version = true;
             return args;
+        }
+        if (a == "--color") {
+            args.colorize = true;
+            continue;
+        }
+        if (a == "--no-color") {
+            args.colorize = false;
+            continue;
         }
         if (a.size() > 1 && a[0] == '+') {
             if (auto ln = parse_positive(a.substr(1))) {
@@ -84,7 +93,7 @@ void print_help() {
     std::cout
         << "mod - minimal C++23 ANSI terminal editor\n\n"
         << "Usage:\n"
-        << "  mod [file[:line[:col]]] [+line]\n\n"
+        << "  mod [--color | --no-color] [file[:line[:col]]] [+line]\n\n"
         << "Keys:\n"
         << "  Ctrl+S        Save\n"
         << "  Ctrl+Q        Quit (press twice if modified)\n"
@@ -93,7 +102,9 @@ void print_help() {
         << "  Ctrl+C/X/V    Copy (OSC 52) / Cut / Paste\n"
         << "  Ctrl+/ or F   Regex search (F3 next match)\n"
         << "  Ctrl+G        Go to line[:col]\n"
-        << "  F2            Toggle line numbers\n";
+        << "  Ctrl+]        Jump to matching () / {} / []\n"
+        << "  F2            Toggle line numbers\n"
+        << "  F4            Toggle nesting colorization\n";
 }
 
 } // namespace
@@ -110,6 +121,9 @@ int main(int argc, char* argv[]) {
     }
 
     mod::Editor editor = cli.file ? mod::Editor::open_file(*cli.file) : mod::Editor{};
+    if (cli.colorize) {
+        editor.set_colorize(*cli.colorize);
+    }
     if (cli.line) {
         editor.goto_position(*cli.line, cli.col.value_or(1));
     }

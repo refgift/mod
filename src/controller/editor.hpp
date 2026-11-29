@@ -4,6 +4,7 @@
 #include "model/undo.hpp"
 #include "terminal/events.hpp"
 #include "view/cell_grid.hpp"
+#include "view/nesting.hpp"
 #include "view/view.hpp"
 
 #include <cstdint>
@@ -37,6 +38,8 @@ enum class Symbol {
     Copy,
     Save,
     ToggleLineNumbers,
+    ToggleColorize,
+    JumpMatchingDelim,
     ClearSelection,
 };
 
@@ -92,6 +95,11 @@ public:
         viewport_cols_ = cols;
         viewport_rows_ = rows;
     }
+    void set_colorize(bool enabled) noexcept { colorize_ = enabled; }
+    void set_syntax_profile(SyntaxProfile profile) noexcept {
+        syntax_profile_ = profile;
+        nesting_cache_.clear();
+    }
 
     // Read-only accessors for inspection and headless tests
     [[nodiscard]] const Document& document() const noexcept { return doc_; }
@@ -101,6 +109,8 @@ public:
     [[nodiscard]] bool modified() const noexcept { return modified_; }
     [[nodiscard]] bool save_blocked() const noexcept { return save_blocked_; }
     [[nodiscard]] bool show_line_numbers() const noexcept { return show_line_numbers_; }
+    [[nodiscard]] bool colorize() const noexcept { return colorize_; }
+    [[nodiscard]] SyntaxProfile syntax_profile() const noexcept { return syntax_profile_; }
     [[nodiscard]] TokenKind active_token() const noexcept { return token_kind_; }
     [[nodiscard]] std::string_view prompt_text() const noexcept { return prompt_text_; }
     [[nodiscard]] std::string_view status_message() const noexcept { return status_message_; }
@@ -134,6 +144,9 @@ private:
     int tab_width_ = 4;
 
     bool show_line_numbers_ = false;
+    bool colorize_ = false;
+    SyntaxProfile syntax_profile_ = SyntaxProfile::Generic;
+    NestingCache nesting_cache_;
     bool modified_ = false;
     bool save_blocked_ = false;
     bool quit_armed_ = false;

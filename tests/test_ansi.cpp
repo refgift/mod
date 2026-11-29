@@ -9,17 +9,18 @@
 
 MOD_TEST(Ansi, decoder_ascii_utf8_and_controls) {
     mod::AnsiDecoder dec;
-    auto evs = dec.feed("a\xC3\xA9\xE4\xB8\xAD\x01\x1F\r\t\x7F");
-    EXPECT_EQ(evs.size(), 8u);
+    auto evs = dec.feed("a\xC3\xA9\xE4\xB8\xAD\x01\x1D\x1F\r\t\x7F");
+    EXPECT_EQ(evs.size(), 9u);
 
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[0]), (mod::KeyEvent{mod::KeyCode::Char, U'a', {}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[1]), (mod::KeyEvent{mod::KeyCode::Char, U'\u00E9', {}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[2]), (mod::KeyEvent{mod::KeyCode::Char, U'\u4E2D', {}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[3]), (mod::KeyEvent{mod::KeyCode::Char, U'a', {.ctrl = true}}));
-    EXPECT_EQ(std::get<mod::KeyEvent>(evs[4]), (mod::KeyEvent{mod::KeyCode::Char, U'/', {.ctrl = true}}));
-    EXPECT_EQ(std::get<mod::KeyEvent>(evs[5]), (mod::KeyEvent{mod::KeyCode::Enter, 0, {}}));
-    EXPECT_EQ(std::get<mod::KeyEvent>(evs[6]), (mod::KeyEvent{mod::KeyCode::Tab, 0, {}}));
-    EXPECT_EQ(std::get<mod::KeyEvent>(evs[7]), (mod::KeyEvent{mod::KeyCode::Backspace, 0, {}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[4]), (mod::KeyEvent{mod::KeyCode::Char, U']', {.ctrl = true}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[5]), (mod::KeyEvent{mod::KeyCode::Char, U'/', {.ctrl = true}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[6]), (mod::KeyEvent{mod::KeyCode::Enter, 0, {}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[7]), (mod::KeyEvent{mod::KeyCode::Tab, 0, {}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[8]), (mod::KeyEvent{mod::KeyCode::Backspace, 0, {}}));
 }
 
 MOD_TEST(Ansi, decoder_csi_ss3_modifiers_and_modern_protocols) {

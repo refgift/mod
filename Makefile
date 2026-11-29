@@ -17,6 +17,7 @@ CORE_SRCS := \
 	src/terminal/ansi_encoder.cpp \
 	src/terminal/raw_terminal.cpp \
 	src/view/cell_grid.cpp \
+	src/view/nesting.cpp \
 	src/view/view.cpp \
 	src/controller/editor.cpp
 

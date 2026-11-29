@@ -2,6 +2,7 @@
 
 #include "model/document.hpp"
 #include "view/cell_grid.hpp"
+#include "view/nesting.hpp"
 
 #include <cstddef>
 #include <optional>
@@ -24,6 +25,9 @@ struct ViewState {
     int scroll_col = 0;
     int tab_width = 4;
     bool show_line_numbers = false;
+    bool colorize = false;
+    SyntaxProfile syntax_profile = SyntaxProfile::Generic;
+    NestingCache* nesting_cache = nullptr; // optional non-owning cache
     bool modified = false;
     std::string_view filename;
     std::string_view status_message;

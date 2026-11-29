@@ -114,6 +114,11 @@ CellGrid render(const Document& doc, const ViewState& state, int cols, int rows)
         return Quality::Normal;
     };
 
+    NestingCache local_cache;
+    NestingCache* active_cache = state.colorize
+                                     ? (state.nesting_cache ? state.nesting_cache : &local_cache)
+                                     : nullptr;
+
     for (int y = 0; y < text_rows; ++y) {
         const std::size_t line_idx = state.scroll_row + static_cast<std::size_t>(y);
         for (int x = 0; x < cols; ++x) {
@@ -143,6 +148,10 @@ CellGrid render(const Document& doc, const ViewState& state, int cols, int rows)
             continue;
         }
 
+        const LineHighlights line_hl =
+            active_cache ? active_cache->highlight_line(doc, line_idx, state.syntax_profile)
+                         : LineHighlights{};
+
         const std::string line = doc.line_text(line_idx);
         int vcol = 0;
         std::size_t byte_pos = 0;
@@ -151,7 +160,10 @@ CellGrid render(const Document& doc, const ViewState& state, int cols, int rows)
             if (len == 0) {
                 break;
             }
-            const Quality q = cell_quality(line_idx, byte_pos);
+            Quality q = cell_quality(line_idx, byte_pos);
+            if (q == Quality::Normal && active_cache) {
+                q = line_hl.at(byte_pos);
+            }
             if (cp == U'\t') {
                 const int spaces = tab_width - (vcol % tab_width);
                 for (int s = 0; s < spaces; ++s) {

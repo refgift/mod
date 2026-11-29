@@ -94,6 +94,8 @@ Editor::Editor(
 )
     : doc_(std::move(doc)),
       filename_(std::move(filename)),
+      colorize_(default_colorize_for_path(filename_)),
+      syntax_profile_(detect_profile(filename_)),
       save_blocked_(save_blocked),
       status_message_(std::move(initial_status)) {}
 
@@ -162,6 +164,7 @@ void Editor::erase_selection_if_active(std::uint64_t group_id) {
     const Position b = std::max(*selection_anchor_, cursor_);
     const Position before = cursor_;
     std::string removed = doc_.erase_range(a, b);
+    nesting_cache_.invalidate_from(a.line);
     cursor_ = a;
     selection_anchor_.reset();
     if (!removed.empty()) {
@@ -177,6 +180,7 @@ void Editor::insert_at_cursor(std::string_view text) {
     erase_selection_if_active(gid);
     const Position before = cursor_;
     const Position after = doc_.insert_text(cursor_, text);
+    nesting_cache_.invalidate_from(before.line);
     cursor_ = after;
     record_insert(before, std::string(text), before, after, gid);
     active_match_.reset();
@@ -373,12 +377,14 @@ void Editor::apply_symbol(Symbol sym, char32_t ch, bool extend_selection) {
                 const Position before = cursor_;
                 const Position a{cursor_.line, start};
                 std::string removed = doc_.erase_range(a, cursor_);
+                nesting_cache_.invalidate_from(a.line);
                 cursor_ = a;
                 record_delete(a, std::move(removed), before, cursor_, next_group_id());
             } else if (cursor_.line > 0) {
                 const Position before = cursor_;
                 const Position a{cursor_.line - 1, doc_.line_length(cursor_.line - 1)};
                 std::string removed = doc_.erase_range(a, cursor_);
+                nesting_cache_.invalidate_from(a.line);
                 cursor_ = a;
                 record_delete(a, std::move(removed), before, cursor_, next_group_id());
             }
@@ -398,10 +404,12 @@ void Editor::apply_symbol(Symbol sym, char32_t ch, bool extend_selection) {
                 const std::size_t step = std::max<std::size_t>(1, utf8::char_len(line, cursor_.col));
                 const Position before = cursor_;
                 std::string removed = doc_.erase_range(cursor_, {cursor_.line, cursor_.col + step});
+                nesting_cache_.invalidate_from(cursor_.line);
                 record_delete(cursor_, std::move(removed), before, cursor_, next_group_id());
             } else if (cursor_.line + 1 < doc_.line_count()) {
                 const Position before = cursor_;
                 std::string removed = doc_.erase_range(cursor_, {cursor_.line + 1, 0});
+                nesting_cache_.invalidate_from(cursor_.line);
                 record_delete(cursor_, std::move(removed), before, cursor_, next_group_id());
             }
             return;
@@ -423,6 +431,7 @@ void Editor::apply_symbol(Symbol sym, char32_t ch, bool extend_selection) {
                 } else {
                     (void)doc_.insert_text(op.pos, op.text);
                 }
+                nesting_cache_.invalidate_from(op.pos.line);
                 cursor_ = doc_.clamp(op.cursor_before);
                 undo_.push_redo(std::move(op));
             };
@@ -462,6 +471,7 @@ void Editor::apply_symbol(Symbol sym, char32_t ch, bool extend_selection) {
                     }
                     (void)doc_.erase_range(op.pos, end);
                 }
+                nesting_cache_.invalidate_from(op.pos.line);
                 cursor_ = doc_.clamp(op.cursor_after);
                 undo_.push_undo_without_clearing_redo(std::move(op));
             };
@@ -514,6 +524,20 @@ void Editor::apply_symbol(Symbol sym, char32_t ch, bool extend_selection) {
             show_line_numbers_ = !show_line_numbers_;
             return;
         }
+        case Symbol::ToggleColorize: {
+            colorize_ = !colorize_;
+            status_message_ = colorize_ ? "Colorization: on" : "Colorization: off";
+            return;
+        }
+        case Symbol::JumpMatchingDelim: {
+            preferred_vcol_ = -1;
+            if (auto match = find_matching_delim(doc_, cursor_, syntax_profile_)) {
+                move_cursor(*match, extend_selection);
+            } else {
+                status_message_ = "No matching delimiter";
+            }
+            return;
+        }
         case Symbol::ClearSelection: {
             selection_anchor_.reset();
             active_match_.reset();
@@ -539,6 +563,7 @@ void Editor::apply_macro(Macro macro) {
 
             const Position before = cursor_;
             const Position after = doc_.insert_text(cursor_, inserted);
+            nesting_cache_.invalidate_from(before.line);
             cursor_ = after;
             record_insert(before, std::move(inserted), before, after, gid);
             active_match_.reset();
@@ -565,6 +590,7 @@ void Editor::apply_macro(Macro macro) {
             }
             const Position before = cursor_;
             std::string removed = doc_.erase_range({cursor_.line, 0}, {cursor_.line, remove_count});
+            nesting_cache_.invalidate_from(cursor_.line);
             cursor_.col = (cursor_.col > remove_count) ? (cursor_.col - remove_count) : 0;
             selection_anchor_.reset();
             record_delete({cursor_.line, 0}, std::move(removed), before, cursor_, next_group_id());
@@ -818,6 +844,7 @@ StepResult Editor::handle_event(const Event& ev) {
             case U'/':
             case U'f': apply_token(TokenOp::Begin, TokenKind::Search); break;
             case U'g': apply_token(TokenOp::Begin, TokenKind::Goto); break;
+            case U']': apply_symbol(Symbol::JumpMatchingDelim); break;
             default: break;
         }
         result.osc52_copy = std::move(pending_osc52_);
@@ -881,6 +908,9 @@ StepResult Editor::handle_event(const Event& ev) {
                 (void)run_search(last_search_, true);
             }
             break;
+        case KeyCode::F4:
+            apply_symbol(Symbol::ToggleColorize);
+            break;
         default:
             break;
     }
@@ -909,6 +939,9 @@ CellGrid Editor::render(int cols, int rows) {
         .scroll_col = scroll_col_,
         .tab_width = tab_width_,
         .show_line_numbers = show_line_numbers_,
+        .colorize = colorize_,
+        .syntax_profile = syntax_profile_,
+        .nesting_cache = &nesting_cache_,
         .modified = modified_,
         .filename = fname,
         .status_message = status_message_,
