@@ -1,0 +1,286 @@
+.TH MOD 1 "2026-11-29" "mod 0.1.0" "User Commands"
+.SH NAME
+mod \- minimal C++23 ANSI terminal text editor
+.SH SYNOPSIS
+.B mod
+[\fB\-\-color\fR | \fB\-\-no\-color\fR]
+[\fB\-\-wrap\fR | \fB\-\-no\-wrap\fR]
+[\fB\-\-config\fR \fIFILE\fR]
+[\fI+line\fR]
+[\fIfile\fR[\fI:line\fR[\fI:col\fR]]]
+.br
+.B mod
+[\fB\-h\fR | \fB\-\-help\fR]
+[\fB\-v\fR | \fB\-\-version\fR]
+.SH DESCRIPTION
+.B mod
+is a zero-dependency C++23 terminal text editor built directly on standardized
+ANSI / ECMA\-48 and modern xterm terminal protocols (alternate screen,
+synchronized output, bracketed paste, OSC 52 clipboard, xterm
+.BR modifyOtherKeys ,
+and Kitty CSI\-u) without
+.BR ncurses .
+.PP
+Open directly at a compiler diagnostic location with
+.B mod +142 file.cpp
+or
+.B mod file.cpp:142:8
+(1\-based line and column). If a literal path containing colons already exists
+on disk, it is opened as itself.
+.SH OPTIONS
+.TP
+.B \-h, \-\-help
+Print usage summary and keybindings, then exit.
+.TP
+.B \-v, \-\-version
+Print version number and exit.
+.TP
+.B \-\-color, \-\-no\-color
+Force structural nesting colorization on or off at startup, overriding
+.I mod.conf
+and file-type defaults.
+.TP
+.B \-\-wrap, \-\-no\-wrap
+Force soft word wrap on or off at startup.
+.TP
+.BI \-\-config " FILE"
+Load configuration from
+.I FILE
+instead of
+.IR ~/.config/mod/mod.conf .
+.SH KEYBINDINGS
+.SS Navigation
+.TP
+.B Arrows, Home / End, PageUp / PageDown
+Move cursor and scroll viewport. Hold
+.B Shift
+with movement keys to extend the selection.
+.TP
+.B Ctrl+Left / Ctrl+Right
+Move by word boundary.
+.TP
+.B Ctrl+Home / Ctrl+End
+Jump to the top or bottom of the document.
+.TP
+.B Ctrl+G
+Go to a 1\-based
+.I line
+or
+.IR line:col .
+Press
+.B Esc
+to cancel.
+.TP
+.B Ctrl+]
+Jump to the matching
+.BR () ,
+.BR {} ,
+or
+.B []
+delimiter, skipping strings and comments.
+.SS Editing
+.TP
+.B Enter
+Insert a newline preserving leading indentation, plus one extra level after an
+opening
+.BR { ,
+.BR ( ,
+or
+.BR [ .
+.TP
+.B Tab / Shift+Tab
+Indent (literal tab or spaces to next tab stop per
+.IR spaces_for_tab )
+or outdent the current line.
+.TP
+.B Ctrl+K
+Toggle line comment on the current line or all selected lines as one undo step
+.RB ( //
+in C\-like files,
+.B ;
+in Lisp,
+.B #
+in shell/Python/generic files).
+.TP
+.B Ctrl+W
+Delete the previous word (or join with the previous line at column 1).
+.TP
+.B Ctrl+Z / Ctrl+Y
+Undo / Redo. Grouped edits (paste, cut, replace\-all, multi\-line comment,
+selection replacement) undo and redo atomically.
+.SS File
+.TP
+.B Ctrl+S
+Save atomically via a sibling temporary file,
+.BR fchmod (2),
+.BR fsync (2),
+and
+.BR rename (2),
+preserving permissions and following symlinks.
+.TP
+.B Ctrl+Q
+Quit. If the buffer has unsaved changes, the first press arms quit and prompts
+for confirmation; pressing
+.B Ctrl+Q
+a second time exits.
+.SS Selection & Clipboard
+.TP
+.B Ctrl+A
+Select the entire buffer.
+.TP
+.B Ctrl+C / Ctrl+X / Ctrl+V
+Copy / Cut / Lossless Paste. Copy and cut also transmit to the terminal
+clipboard via OSC 52 (when
+.I system_clipboard=1
+and under 100 KB) and pipe to
+.I clipboard_copy
+if configured. When
+.I clipboard_paste
+is set,
+.B Ctrl+V
+pastes its output and falls back to the internal clipboard.
+.TP
+.B Terminal Bracketed Paste
+Inserted verbatim with no auto\-indent or character stripping as one undo step.
+Inside an active prompt, only the first line is inserted.
+.SS Search & Replace
+.TP
+.B Ctrl+/ \fRor\fB Ctrl+F
+Begin POSIX extended regular expression search (wraps around;
+.B F3
+finds the next match).
+.TP
+.B Ctrl+R
+Two\-step regex replace\-all across the buffer as one atomic undo step.
+.SS Display
+.TP
+.B F2
+Toggle line numbers.
+.TP
+.B F4
+Toggle optional structural nesting colorization on or off.
+.TP
+.B F5
+Toggle soft word wrap on or off (presentation only; the buffer is unchanged).
+.TP
+.B Esc
+Cancel an active prompt or clear selection.
+.SH STRUCTURAL NESTING COLORIZATION
+When enabled (default on for source files, off for plain text/Markdown,
+toggled live with
+.BR F4 ),
+.B mod
+colors
+.B {}
+(statement blocks),
+.B ()
+(expressions and Lisp lists), and
+.B []
+(subscripts and vectors) using
+.B independent per\-kind depth counters
+so statement block depth does not obscure expression depth.
+.PP
+Colors cycle cleanly through a 6\-color ANSI palette with no fixed depth limit,
+making deeply nested Lisp forms easy to inspect. Unmatched or cross\-nested
+closing delimiters are highlighted in the mismatch style and the stack recovers
+cleanly for following blocks.
+.PP
+Language profiles skip strings and comments, including C/C++
+.B //
+and
+.BR "/* ... */" ,
+hash
+.B #
+comments, and Lisp
+.B ;
+comments, nested
+.BR "#| ... |#" ,
+quoted forms
+.RB ( '(...) ),
+and character literals
+.RB ( #\e( ).
+.SH CONFIGURATION
+On first run,
+.B mod
+creates a commented default
+.I ~/.config/mod/mod.conf
+(or
+.IR $XDG_CONFIG_HOME/mod/mod.conf )
+without overwriting an existing file. Format is
+.I key=value
+with
+.B #
+comments.
+.TP
+.B tab_width=4
+Tab stop width (1\-16).
+.TP
+.B spaces_for_tab=0
+Set to
+.B 1
+to insert spaces instead of literal tab characters.
+.TP
+.B show_line_numbers=0
+.BR 0 ,
+.BR 1 ,
+or
+.B auto
+(on for source files).
+.TP
+.B colorize=auto
+.BR 0 ,
+.BR 1 ,
+or
+.BR auto .
+.TP
+.B word_wrap=0
+Enable soft word wrap by default when
+.BR 1 .
+.TP
+.B show_version=1
+Show
+.B mod 0.1.0
+in the status bar when
+.BR 1 .
+.TP
+.B system_clipboard=1
+Enable outgoing OSC 52 clipboard sequences when
+.BR 1 .
+.TP
+.B clipboard_copy=, clipboard_paste=
+Optional external shell commands (e.g.
+.B wl\-copy
+/
+.BR "wl\-paste \-\-no\-newline" ).
+.TP
+.B nest1_fg .. nest6_fg, mismatch_fg, mismatch_bg, line_number_fg, match_fg, match_bg
+Color values accept standard names
+.RB ( BLACK ,
+.BR RED ,
+.BR GREEN ,
+.BR YELLOW ,
+.BR BLUE ,
+.BR MAGENTA ,
+.BR CYAN ,
+.BR WHITE ),
+bright names
+.RB ( GRAY ,
+.B LIGHT_*
+or
+.BR BRIGHT_* ),
+.BR DEFAULT ,
+or 256\-color numbers
+.BR 0 \- 255 .
+.SH DATA SAFETY
+.B mod
+refuses to load non\-regular files (directories, FIFOs, devices), files
+containing NUL bytes, and files exceeding built\-in size or memory limits
+(default 10 MB / 50 MB). When a file is refused on load, saving back over that
+path is disabled.
+.SH FILES
+.TP
+.I ~/.config/mod/mod.conf
+Default user configuration file.
+.SH SEE ALSO
+.BR man (1),
+.BR regex (7)
