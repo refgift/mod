@@ -25,6 +25,7 @@ struct ViewState {
     int scroll_col = 0;
     int tab_width = 4;
     bool show_line_numbers = false;
+    bool word_wrap = false;
     bool colorize = false;
     SyntaxProfile syntax_profile = SyntaxProfile::Generic;
     NestingCache* nesting_cache = nullptr; // optional non-owning cache
@@ -43,6 +44,7 @@ void adjust_viewport(
     int cols,
     int rows,
     bool show_line_numbers,
+    bool word_wrap,
     int tab_width,
     std::size_t& scroll_row,
     int& scroll_col

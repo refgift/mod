@@ -281,3 +281,114 @@ MOD_TEST(Mvc, nesting_mismatch_recovery_live_recolor_and_ctrl_bracket) {
     (void)send_key(ed, mod::KeyCode::Char, U']', {.ctrl = true});
     EXPECT_EQ(ed.cursor(), (mod::Position{1, 0}));
 }
+
+MOD_TEST(Mvc, regex_replace_all_atomic_undo_and_redo) {
+    mod::Editor ed;
+    (void)ed.handle_event(mod::PasteEvent{"foo 1 foo 2\nbar\nfoo 3"});
+    ed.goto_position(1, 1);
+
+    // Ctrl+R -> pattern "foo ([0-9]+)" -> replacement "baz"
+    (void)send_key(ed, mod::KeyCode::Char, U'r', {.ctrl = true});
+    EXPECT_EQ(ed.active_token(), mod::TokenKind::ReplaceFind);
+    type_ascii(ed, "foo [0-9]+");
+    (void)send_key(ed, mod::KeyCode::Enter);
+    EXPECT_EQ(ed.active_token(), mod::TokenKind::ReplaceWith);
+    type_ascii(ed, "baz");
+    (void)send_key(ed, mod::KeyCode::Enter);
+    EXPECT_EQ(ed.active_token(), mod::TokenKind::None);
+
+    EXPECT_EQ(ed.document().all_text(), std::string("baz baz\nbar\nbaz"));
+    EXPECT_TRUE(ed.status_message().find("Replaced 3") != std::string_view::npos);
+
+    // Single Ctrl+Z undoes ALL 3 replacements atomically
+    (void)send_key(ed, mod::KeyCode::Char, U'z', {.ctrl = true});
+    EXPECT_EQ(ed.document().all_text(), std::string("foo 1 foo 2\nbar\nfoo 3"));
+
+    // Single Ctrl+Y reapplies ALL 3 replacements atomically
+    (void)send_key(ed, mod::KeyCode::Char, U'y', {.ctrl = true});
+    EXPECT_EQ(ed.document().all_text(), std::string("baz baz\nbar\nbaz"));
+}
+
+MOD_TEST(Mvc, toggle_comment_per_profile_and_multiline_selection) {
+    // C-like: //
+    {
+        mod::Document doc;
+        (void)doc.insert_text({0, 0}, "  int a = 1;\n  int b = 2;");
+        mod::Editor ed(std::move(doc), "main.cpp");
+        (void)send_key(ed, mod::KeyCode::Char, U'a', {.ctrl = true});
+        (void)send_key(ed, mod::KeyCode::Char, U'k', {.ctrl = true});
+        EXPECT_EQ(ed.document().all_text(), std::string("  // int a = 1;\n  // int b = 2;"));
+
+        // Toggle again uncomments both lines
+        (void)send_key(ed, mod::KeyCode::Char, U'a', {.ctrl = true});
+        (void)send_key(ed, mod::KeyCode::Char, U'k', {.ctrl = true});
+        EXPECT_EQ(ed.document().all_text(), std::string("  int a = 1;\n  int b = 2;"));
+
+        // Single undo brings comments back
+        (void)send_key(ed, mod::KeyCode::Char, U'z', {.ctrl = true});
+        EXPECT_EQ(ed.document().all_text(), std::string("  // int a = 1;\n  // int b = 2;"));
+    }
+
+    // Lisp: ;
+    {
+        mod::Document doc;
+        (void)doc.insert_text({0, 0}, "(+ 1 2)");
+        mod::Editor ed(std::move(doc), "math.lisp");
+        (void)send_key(ed, mod::KeyCode::Char, U'k', {.ctrl = true});
+        EXPECT_EQ(ed.document().all_text(), std::string("; (+ 1 2)"));
+        (void)send_key(ed, mod::KeyCode::Char, U'k', {.ctrl = true});
+        EXPECT_EQ(ed.document().all_text(), std::string("(+ 1 2)"));
+    }
+}
+
+MOD_TEST(Mvc, delete_word_back_and_smart_indent_with_config) {
+    mod::Config cfg = mod::Config::defaults();
+    cfg.tab_width = 2;
+    cfg.spaces_for_tab = true;
+    cfg.system_clipboard = false;
+
+    mod::Editor ed(mod::Document{}, "app.cpp", false, {}, cfg);
+    type_ascii(ed, "void f() {");
+    (void)send_key(ed, mod::KeyCode::Enter);
+    // Smart indent adds 2 spaces after '{'
+    EXPECT_EQ(ed.document().line_text(1), std::string("  "));
+    type_ascii(ed, "alpha beta");
+
+    // Ctrl+W deletes "beta"
+    (void)send_key(ed, mod::KeyCode::Char, U'w', {.ctrl = true});
+    EXPECT_EQ(ed.document().line_text(1), std::string("  alpha "));
+
+    // Tab inserts spaces to next 2-space tab stop (col 8 -> 2 spaces)
+    (void)send_key(ed, mod::KeyCode::Tab);
+    EXPECT_EQ(ed.document().line_text(1), std::string("  alpha   "));
+
+    // system_clipboard=false suppresses OSC 52 on copy
+    (void)send_key(ed, mod::KeyCode::Char, U'a', {.ctrl = true});
+    auto res = send_key(ed, mod::KeyCode::Char, U'c', {.ctrl = true});
+    EXPECT_FALSE(res.osc52_copy.has_value());
+    EXPECT_FALSE(ed.clipboard().empty());
+}
+
+MOD_TEST(Mvc, soft_word_wrap_f5_layout_and_caret) {
+    mod::Document doc;
+    (void)doc.insert_text({0, 0}, "hello world again\nnext");
+    mod::Editor ed(std::move(doc), "notes.md");
+    EXPECT_FALSE(ed.word_wrap());
+
+    // Toggle soft word wrap on with F5
+    (void)send_key(ed, mod::KeyCode::F5);
+    EXPECT_TRUE(ed.word_wrap());
+
+    // Put cursor on 'a' of "again" (byte 12)
+    ed.goto_position(1, 13);
+    // Width 12: "hello world " (12 cols) wraps to row 0, "again" to row 1, "next" to row 2
+    mod::CellGrid g = ed.render(12, 5);
+    EXPECT_EQ(g.row_utf8(0), std::string("hello world"));
+    EXPECT_EQ(g.row_utf8(1), std::string("again"));
+    EXPECT_EQ(g.row_utf8(2), std::string("next"));
+    EXPECT_EQ(g.caret(), (std::pair<int, int>{0, 1}));
+
+    // Underlying document is untouched
+    EXPECT_EQ(ed.document().line_count(), 2u);
+    EXPECT_EQ(ed.document().line_text(0), std::string("hello world again"));
+}

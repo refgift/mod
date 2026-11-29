@@ -45,7 +45,7 @@ make clean
 ## Usage
 
 ```bash
-./mod [--color | --no-color] [file[:line[:col]]] [+line]
+./mod [--color | --no-color] [--wrap | --no-wrap] [--config FILE] [file[:line[:col]]] [+line]
 ```
 
 ### Keybindings
@@ -59,16 +59,46 @@ make clean
 | `Shift+Arrows / Home / End` | Extend selection |
 | `Ctrl+Left` / `Ctrl+Right` | Word left / right |
 | `Ctrl+Home` / `Ctrl+End` | Top / bottom of document |
-| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy (with OSC 52) / Cut / Lossless paste |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy (OSC 52 / external cmd) / Cut / Lossless paste |
 | `Ctrl+/` or `Ctrl+F` | Regex search (`F3` for next match) |
+| `Ctrl+R` | Regex replace all (one atomic undo step) |
 | `Ctrl+G` | Go to `line` or `line:col` |
+| `Ctrl+K` | Toggle line comment (`//`, `;` in Lisp, `#` in shell/Python) |
+| `Ctrl+W` | Delete previous word |
 | `Ctrl+]` | Jump to matching `()` / `{}` / `[]` |
 | `F2` | Toggle line numbers |
 | `F4` | Toggle nesting colorization on/off |
-| `Tab` / `Shift+Tab` | Indent / unindent |
+| `F5` | Toggle soft word wrap on/off |
+| `Tab` / `Shift+Tab` | Indent / unindent (respects `spaces_for_tab` & `tab_width`) |
+| `Enter` | Smart indent (keeps indent, adds a level after `{`, `(`, `[`) |
 | `Esc` | Cancel prompt or clear selection |
+
+## Configuration (`~/.config/mod/mod.conf`)
+
+On first run, `mod` writes a commented default `~/.config/mod/mod.conf` (or `$XDG_CONFIG_HOME/mod/mod.conf`) without overwriting an existing file. Pass `--config FILE` to use a different config file.
+
+```ini
+tab_width=4
+spaces_for_tab=0
+show_line_numbers=0        # 0, 1, or auto
+colorize=auto              # 0, 1, or auto
+word_wrap=0
+system_clipboard=1         # 0 disables outgoing OSC 52
+clipboard_copy=            # e.g. wl-copy, xclip -selection clipboard, pbcopy
+clipboard_paste=           # e.g. wl-paste --no-newline, xclip -selection clipboard -o, pbpaste
+
+# Nesting delimiter palette (names, LIGHT_* / BRIGHT_*, DEFAULT, or 0-255)
+nest1_fg=LIGHT_BLUE
+nest2_fg=LIGHT_CYAN
+nest3_fg=LIGHT_GREEN
+nest4_fg=LIGHT_YELLOW
+nest5_fg=LIGHT_MAGENTA
+nest6_fg=LIGHT_RED
+mismatch_fg=LIGHT_WHITE
+mismatch_bg=RED
+```
 
 ## Roadmap
 
-- **Milestone 1 (current)**: Core MVC + standardized ANSI terminal engine, per-line `GapBuffer`, safe atomic I/O, UTF-8 editing, grouped undo/redo, selection, OSC 52 + lossless bracketed paste, regex search, goto, line numbers, headless unit & sanitizer tests.
-- **Milestone 2 (planned)**: Configurable syntax highlighting, configuration files, autosave/recovery, persistent undo.
+- **Completed**: Core MVC + standardized ANSI terminal engine, per-line `GapBuffer`, safe atomic I/O, UTF-8 editing, grouped undo/redo, selection, OSC 52 + external clipboard commands + lossless bracketed paste, regex search & replace (`Ctrl+R`), `Ctrl+K` comments, `Ctrl+W`, smart indent, soft word wrap (`F5`), optional structural nesting colorization (`F4`) with independent `{}`/`()`/`[]` depth & `Ctrl+]` jump, `~/.config/mod/mod.conf`, and headless + ASan/UBSan tests.
+- **Next (planned)**: Crash-recovery autosave, persistent undo across sessions, and randomized fuzz testing.

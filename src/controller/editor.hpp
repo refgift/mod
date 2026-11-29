@@ -1,5 +1,6 @@
 #pragma once
 
+#include "config/config.hpp"
 #include "model/document.hpp"
 #include "model/undo.hpp"
 #include "terminal/events.hpp"
@@ -39,6 +40,7 @@ enum class Symbol {
     Save,
     ToggleLineNumbers,
     ToggleColorize,
+    ToggleWordWrap,
     JumpMatchingDelim,
     ClearSelection,
 };
@@ -47,6 +49,8 @@ enum class Macro {
     EnterWithIndent,
     Tab,
     Unindent,
+    ToggleComment,
+    DeleteWordBack,
     Cut,
     Paste,
 };
@@ -55,6 +59,8 @@ enum class TokenKind {
     None,
     Search,
     Goto,
+    ReplaceFind,
+    ReplaceWith,
 };
 
 enum class TokenOp {
@@ -77,10 +83,15 @@ public:
         Document doc,
         std::filesystem::path filename = {},
         bool save_blocked = false,
-        std::string initial_status = {}
+        std::string initial_status = {},
+        Config config = Config::defaults()
     );
 
-    [[nodiscard]] static Editor open_file(const std::filesystem::path& path, LoadLimits limits = {});
+    [[nodiscard]] static Editor open_file(
+        const std::filesystem::path& path,
+        Config config = Config::defaults(),
+        LoadLimits limits = {}
+    );
 
     // Three-tier Smalltalk-80 / led action interface:
     void apply_symbol(Symbol sym, char32_t ch = 0, bool extend_selection = false);
@@ -96,6 +107,12 @@ public:
         viewport_rows_ = rows;
     }
     void set_colorize(bool enabled) noexcept { colorize_ = enabled; }
+    void set_word_wrap(bool enabled) noexcept {
+        word_wrap_ = enabled;
+        if (word_wrap_) {
+            scroll_col_ = 0;
+        }
+    }
     void set_syntax_profile(SyntaxProfile profile) noexcept {
         syntax_profile_ = profile;
         nesting_cache_.clear();
@@ -103,12 +120,14 @@ public:
 
     // Read-only accessors for inspection and headless tests
     [[nodiscard]] const Document& document() const noexcept { return doc_; }
+    [[nodiscard]] const Config& config() const noexcept { return config_; }
     [[nodiscard]] Position cursor() const noexcept { return cursor_; }
     [[nodiscard]] std::optional<Position> selection_anchor() const noexcept { return selection_anchor_; }
     [[nodiscard]] std::string selected_text() const;
     [[nodiscard]] bool modified() const noexcept { return modified_; }
     [[nodiscard]] bool save_blocked() const noexcept { return save_blocked_; }
     [[nodiscard]] bool show_line_numbers() const noexcept { return show_line_numbers_; }
+    [[nodiscard]] bool word_wrap() const noexcept { return word_wrap_; }
     [[nodiscard]] bool colorize() const noexcept { return colorize_; }
     [[nodiscard]] SyntaxProfile syntax_profile() const noexcept { return syntax_profile_; }
     [[nodiscard]] TokenKind active_token() const noexcept { return token_kind_; }
@@ -127,10 +146,12 @@ private:
     void move_cursor(Position target, bool extend_selection) noexcept;
     void handle_paste(std::string_view text);
     bool run_search(std::string_view pattern, bool from_next_char);
+    void run_replace_all(std::string_view pattern, std::string_view replacement);
     void run_goto(std::string_view spec);
 
     Document doc_;
     UndoLog undo_;
+    Config config_ = Config::defaults();
     std::filesystem::path filename_;
     Position cursor_{};
     std::optional<Position> selection_anchor_;
@@ -144,6 +165,7 @@ private:
     int tab_width_ = 4;
 
     bool show_line_numbers_ = false;
+    bool word_wrap_ = false;
     bool colorize_ = false;
     SyntaxProfile syntax_profile_ = SyntaxProfile::Generic;
     NestingCache nesting_cache_;
@@ -157,6 +179,7 @@ private:
     TokenKind token_kind_ = TokenKind::None;
     std::string prompt_text_;
     std::string last_search_;
+    std::string replace_pattern_;
     std::string status_message_;
     std::uint64_t group_seq_ = 0;
 };

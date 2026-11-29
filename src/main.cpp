@@ -1,3 +1,4 @@
+#include "config/config.hpp"
 #include "controller/editor.hpp"
 #include "terminal/ansi_encoder.hpp"
 #include "terminal/raw_terminal.hpp"
@@ -14,9 +15,11 @@ namespace {
 
 struct CliArgs {
     std::optional<std::filesystem::path> file;
+    std::optional<std::filesystem::path> config_path;
     std::optional<std::size_t> line;
     std::optional<std::size_t> col;
     std::optional<bool> colorize;
+    std::optional<bool> word_wrap;
     bool show_help = false;
     bool show_version = false;
 };
@@ -51,6 +54,18 @@ CliArgs parse_cli(int argc, char* argv[]) {
         }
         if (a == "--no-color") {
             args.colorize = false;
+            continue;
+        }
+        if (a == "--wrap") {
+            args.word_wrap = true;
+            continue;
+        }
+        if (a == "--no-wrap") {
+            args.word_wrap = false;
+            continue;
+        }
+        if (a == "--config" && i + 1 < argc) {
+            args.config_path = std::filesystem::path(argv[++i]);
             continue;
         }
         if (a.size() > 1 && a[0] == '+') {
@@ -93,7 +108,7 @@ void print_help() {
     std::cout
         << "mod - minimal C++23 ANSI terminal editor\n\n"
         << "Usage:\n"
-        << "  mod [--color | --no-color] [file[:line[:col]]] [+line]\n\n"
+        << "  mod [--color | --no-color] [--wrap | --no-wrap] [--config FILE] [file[:line[:col]]] [+line]\n\n"
         << "Keys:\n"
         << "  Ctrl+S        Save\n"
         << "  Ctrl+Q        Quit (press twice if modified)\n"
@@ -101,10 +116,14 @@ void print_help() {
         << "  Ctrl+A        Select all\n"
         << "  Ctrl+C/X/V    Copy (OSC 52) / Cut / Paste\n"
         << "  Ctrl+/ or F   Regex search (F3 next match)\n"
+        << "  Ctrl+R        Regex replace all (one undo step)\n"
         << "  Ctrl+G        Go to line[:col]\n"
+        << "  Ctrl+K        Toggle line comment\n"
+        << "  Ctrl+W        Delete previous word\n"
         << "  Ctrl+]        Jump to matching () / {} / []\n"
         << "  F2            Toggle line numbers\n"
-        << "  F4            Toggle nesting colorization\n";
+        << "  F4            Toggle nesting colorization\n"
+        << "  F5            Toggle soft word wrap\n";
 }
 
 } // namespace
@@ -120,9 +139,21 @@ int main(int argc, char* argv[]) {
         return EXIT_SUCCESS;
     }
 
-    mod::Editor editor = cli.file ? mod::Editor::open_file(*cli.file) : mod::Editor{};
+    const std::filesystem::path cfg_path =
+        cli.config_path ? *cli.config_path : mod::Config::default_config_path();
+    if (!cli.config_path) {
+        mod::Config::write_default_if_missing(cfg_path);
+    }
+    const mod::Config cfg = mod::Config::load_or_default(cfg_path);
+
+    mod::Editor editor =
+        cli.file ? mod::Editor::open_file(*cli.file, cfg)
+                 : mod::Editor(mod::Document{}, {}, false, {}, cfg);
     if (cli.colorize) {
         editor.set_colorize(*cli.colorize);
+    }
+    if (cli.word_wrap) {
+        editor.set_word_wrap(*cli.word_wrap);
     }
     if (cli.line) {
         editor.goto_position(*cli.line, cli.col.value_or(1));
@@ -140,7 +171,7 @@ int main(int argc, char* argv[]) {
         const auto [cols, rows] = term.size();
         mod::CellGrid next_grid = editor.render(cols, rows);
         const std::string frame =
-            mod::AnsiEncoder::diff(prev_grid ? &*prev_grid : nullptr, next_grid);
+            mod::AnsiEncoder::diff(prev_grid ? &*prev_grid : nullptr, next_grid, editor.config().palette);
         if (!frame.empty() && !term.write_all(frame)) {
             break;
         }

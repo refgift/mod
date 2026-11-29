@@ -1,5 +1,6 @@
 #include "controller/editor.hpp"
 
+#include "util/clipboard.hpp"
 #include "util/utf8.hpp"
 
 #include <algorithm>
@@ -22,6 +23,25 @@ std::string leading_whitespace(std::string_view line) {
         ++i;
     }
     return std::string(line.substr(0, i));
+}
+
+std::string_view comment_prefix_for(SyntaxProfile profile) noexcept {
+    switch (profile) {
+        case SyntaxProfile::CLike: return "//";
+        case SyntaxProfile::Lisp:  return ";";
+        case SyntaxProfile::Hash:
+        case SyntaxProfile::Generic:
+        default:                   return "#";
+    }
+}
+
+bool resolve_tristate(TriState t, bool auto_default) noexcept {
+    switch (t) {
+        case TriState::On:   return true;
+        case TriState::Off:  return false;
+        case TriState::Auto: return auto_default;
+    }
+    return auto_default;
 }
 
 // Local Certainty RAII wrapper around POSIX extended regex (`regex_t`).
@@ -90,28 +110,34 @@ Editor::Editor(
     Document doc,
     std::filesystem::path filename,
     bool save_blocked,
-    std::string initial_status
+    std::string initial_status,
+    Config config
 )
     : doc_(std::move(doc)),
+      config_(std::move(config)),
       filename_(std::move(filename)),
-      colorize_(default_colorize_for_path(filename_)),
+      tab_width_(config_.tab_width > 0 ? config_.tab_width : 4),
+      show_line_numbers_(resolve_tristate(config_.show_line_numbers, default_colorize_for_path(filename_))),
+      word_wrap_(config_.word_wrap),
+      colorize_(resolve_tristate(config_.colorize, default_colorize_for_path(filename_))),
       syntax_profile_(detect_profile(filename_)),
       save_blocked_(save_blocked),
       status_message_(std::move(initial_status)) {}
 
-Editor Editor::open_file(const std::filesystem::path& path, LoadLimits limits) {
+Editor Editor::open_file(const std::filesystem::path& path, Config config, LoadLimits limits) {
     auto loaded = Document::load_file(path, limits);
     if (loaded) {
-        return Editor(std::move(*loaded), path, false, {});
+        return Editor(std::move(*loaded), path, false, {}, std::move(config));
     }
     if (loaded.error().kind == IoErrorKind::NotFound) {
-        return Editor(Document{}, path, false, "New file");
+        return Editor(Document{}, path, false, "New file", std::move(config));
     }
     return Editor(
         Document{},
         path,
         true,
-        "Read blocked (" + loaded.error().message + "); saving disabled"
+        "Read blocked (" + loaded.error().message + "); saving disabled",
+        std::move(config)
     );
 }
 
@@ -498,7 +524,12 @@ void Editor::apply_symbol(Symbol sym, char32_t ch, bool extend_selection) {
                 return;
             }
             clipboard_ = sel;
-            pending_osc52_ = std::move(sel);
+            if (!config_.clipboard_copy.empty()) {
+                (void)clipboard::run_copy_command(config_.clipboard_copy, sel);
+            }
+            if (config_.system_clipboard) {
+                pending_osc52_ = std::move(sel);
+            }
             status_message_ = "Copied";
             return;
         }
@@ -529,6 +560,11 @@ void Editor::apply_symbol(Symbol sym, char32_t ch, bool extend_selection) {
             status_message_ = colorize_ ? "Colorization: on" : "Colorization: off";
             return;
         }
+        case Symbol::ToggleWordWrap: {
+            set_word_wrap(!word_wrap_);
+            status_message_ = word_wrap_ ? "Word wrap: on" : "Word wrap: off";
+            return;
+        }
         case Symbol::JumpMatchingDelim: {
             preferred_vcol_ = -1;
             if (auto match = find_matching_delim(doc_, cursor_, syntax_profile_)) {
@@ -555,7 +591,22 @@ void Editor::apply_macro(Macro macro) {
             const std::uint64_t gid = next_group_id();
             erase_selection_if_active(gid);
             const std::string line = doc_.line_text(cursor_.line);
-            const std::string indent = leading_whitespace(std::string_view(line).substr(0, cursor_.col));
+            const std::string_view prefix = std::string_view(line).substr(0, cursor_.col);
+            std::string indent = leading_whitespace(prefix);
+
+            // Smart indent: add one indent level when Enter follows an opening delimiter.
+            std::size_t scan = prefix.size();
+            while (scan > 0 && (prefix[scan - 1] == ' ' || prefix[scan - 1] == '\t')) {
+                --scan;
+            }
+            if (scan > 0 && (prefix[scan - 1] == '{' || prefix[scan - 1] == '(' || prefix[scan - 1] == '[')) {
+                if (config_.spaces_for_tab) {
+                    indent.append(static_cast<std::size_t>(tab_width_), ' ');
+                } else {
+                    indent.push_back('\t');
+                }
+            }
+
             std::string inserted;
             inserted.reserve(1 + indent.size());
             inserted.push_back('\n');
@@ -571,7 +622,14 @@ void Editor::apply_macro(Macro macro) {
             return;
         }
         case Macro::Tab: {
-            insert_at_cursor("\t");
+            if (config_.spaces_for_tab) {
+                const std::string line = doc_.line_text(cursor_.line);
+                const int vcol = utf8::visual_column(line, cursor_.col, tab_width_);
+                const int spaces = tab_width_ - (vcol % tab_width_);
+                insert_at_cursor(std::string(static_cast<std::size_t>(spaces), ' '));
+            } else {
+                insert_at_cursor("\t");
+            }
             return;
         }
         case Macro::Unindent: {
@@ -597,6 +655,125 @@ void Editor::apply_macro(Macro macro) {
             preferred_vcol_ = -1;
             return;
         }
+        case Macro::ToggleComment: {
+            const std::string_view token = comment_prefix_for(syntax_profile_);
+            std::size_t first_line = cursor_.line;
+            std::size_t last_line = cursor_.line;
+            if (selection_anchor_ && *selection_anchor_ != cursor_) {
+                const Position a = std::min(*selection_anchor_, cursor_);
+                const Position b = std::max(*selection_anchor_, cursor_);
+                first_line = a.line;
+                last_line = b.line;
+                if (b.col == 0 && last_line > first_line) {
+                    --last_line;
+                }
+            }
+
+            // Decide whether to uncomment (every non-empty line already has comment prefix) or comment.
+            bool has_non_empty = false;
+            bool all_commented = true;
+            for (std::size_t ln = first_line; ln <= last_line; ++ln) {
+                const std::string text = doc_.line_text(ln);
+                const std::size_t indent_len = leading_whitespace(text).size();
+                if (indent_len == text.size()) {
+                    continue;
+                }
+                has_non_empty = true;
+                if (!std::string_view(text).substr(indent_len).starts_with(token)) {
+                    all_commented = false;
+                    break;
+                }
+            }
+            const bool uncomment = has_non_empty && all_commented;
+
+            const std::uint64_t gid = next_group_id();
+            const Position orig_cursor = cursor_;
+            std::string insert_prefix(token);
+            insert_prefix.push_back(' ');
+
+            for (std::size_t ln = first_line; ln <= last_line; ++ln) {
+                const std::string text = doc_.line_text(ln);
+                const std::size_t indent_len = leading_whitespace(text).size();
+                if (uncomment) {
+                    const std::string_view rest = std::string_view(text).substr(indent_len);
+                    if (!rest.starts_with(token)) {
+                        continue;
+                    }
+                    std::size_t remove_len = token.size();
+                    if (rest.size() > remove_len && rest[remove_len] == ' ') {
+                        ++remove_len;
+                    }
+                    const Position pos{ln, indent_len};
+                    std::string removed = doc_.erase_range(pos, {ln, indent_len + remove_len});
+                    if (ln == cursor_.line) {
+                        if (cursor_.col > indent_len + remove_len) {
+                            cursor_.col -= remove_len;
+                        } else if (cursor_.col > indent_len) {
+                            cursor_.col = indent_len;
+                        }
+                    }
+                    record_delete(pos, std::move(removed), orig_cursor, cursor_, gid);
+                } else {
+                    if (indent_len == text.size() && first_line != last_line) {
+                        continue;
+                    }
+                    const Position pos{ln, indent_len};
+                    const Position after = doc_.insert_text(pos, insert_prefix);
+                    if (ln == cursor_.line && cursor_.col >= indent_len) {
+                        cursor_.col += insert_prefix.size();
+                    }
+                    record_insert(pos, insert_prefix, orig_cursor, after, gid);
+                }
+            }
+            nesting_cache_.invalidate_from(first_line);
+            selection_anchor_.reset();
+            active_match_.reset();
+            preferred_vcol_ = -1;
+            return;
+        }
+        case Macro::DeleteWordBack: {
+            preferred_vcol_ = -1;
+            active_match_.reset();
+            if (selection_anchor_ && *selection_anchor_ != cursor_) {
+                erase_selection_if_active(next_group_id());
+                return;
+            }
+            selection_anchor_.reset();
+            if (cursor_.col == 0) {
+                if (cursor_.line > 0) {
+                    const Position before = cursor_;
+                    const Position a{cursor_.line - 1, doc_.line_length(cursor_.line - 1)};
+                    std::string removed = doc_.erase_range(a, cursor_);
+                    nesting_cache_.invalidate_from(a.line);
+                    cursor_ = a;
+                    record_delete(a, std::move(removed), before, cursor_, next_group_id());
+                }
+                return;
+            }
+            const std::string line = doc_.line_text(cursor_.line);
+            std::size_t pos = cursor_.col;
+            while (pos > 0) {
+                const std::size_t p = utf8::prev_char(line, pos);
+                if (is_word_byte(static_cast<unsigned char>(line[p]))) {
+                    break;
+                }
+                pos = p;
+            }
+            while (pos > 0) {
+                const std::size_t p = utf8::prev_char(line, pos);
+                if (!is_word_byte(static_cast<unsigned char>(line[p]))) {
+                    break;
+                }
+                pos = p;
+            }
+            const Position before = cursor_;
+            const Position a{cursor_.line, pos};
+            std::string removed = doc_.erase_range(a, cursor_);
+            nesting_cache_.invalidate_from(a.line);
+            cursor_ = a;
+            record_delete(a, std::move(removed), before, cursor_, next_group_id());
+            return;
+        }
         case Macro::Cut: {
             if (!selection_anchor_ || *selection_anchor_ == cursor_) {
                 status_message_ = "Nothing selected";
@@ -604,7 +781,12 @@ void Editor::apply_macro(Macro macro) {
             }
             std::string sel = selected_text();
             clipboard_ = sel;
-            pending_osc52_ = std::move(sel);
+            if (!config_.clipboard_copy.empty()) {
+                (void)clipboard::run_copy_command(config_.clipboard_copy, sel);
+            }
+            if (config_.system_clipboard) {
+                pending_osc52_ = std::move(sel);
+            }
             erase_selection_if_active(next_group_id());
             active_match_.reset();
             preferred_vcol_ = -1;
@@ -612,6 +794,12 @@ void Editor::apply_macro(Macro macro) {
             return;
         }
         case Macro::Paste: {
+            if (!config_.clipboard_paste.empty()) {
+                if (auto ext = clipboard::run_paste_command(config_.clipboard_paste)) {
+                    handle_paste(*ext);
+                    return;
+                }
+            }
             if (clipboard_.empty()) {
                 status_message_ = "Clipboard empty";
                 return;
@@ -703,6 +891,87 @@ bool Editor::run_search(std::string_view pattern, bool from_next_char) {
     return false;
 }
 
+void Editor::run_replace_all(std::string_view pattern, std::string_view replacement) {
+    if (pattern.empty()) {
+        return;
+    }
+    auto re = PosixRegex::compile(pattern);
+    if (!re) {
+        status_message_ = "Invalid regex: " + re.error();
+        return;
+    }
+
+    const std::uint64_t gid = next_group_id();
+    const Position orig_cursor = cursor_;
+    std::size_t total_replaced = 0;
+    std::size_t first_dirty = doc_.line_count();
+
+    for (std::size_t ln = 0; ln < doc_.line_count(); ++ln) {
+        const std::string old_line = doc_.line_text(ln);
+        std::string new_line;
+        std::size_t pos = 0;
+        std::size_t line_hits = 0;
+
+        while (pos <= old_line.size()) {
+            auto hit = re->search(old_line, pos);
+            if (!hit) {
+                break;
+            }
+            const auto [s, e] = *hit;
+            new_line.append(old_line.data() + pos, s - pos);
+            new_line.append(replacement);
+            ++line_hits;
+            if (e > s) {
+                pos = e;
+            } else {
+                // Zero-length match: copy one char forward so we always terminate.
+                if (s < old_line.size()) {
+                    const std::size_t step = std::max<std::size_t>(1, utf8::char_len(old_line, s));
+                    new_line.append(old_line.data() + s, step);
+                    pos = s + step;
+                } else {
+                    pos = old_line.size() + 1;
+                    break;
+                }
+            }
+        }
+
+        if (line_hits == 0) {
+            continue;
+        }
+        if (pos < old_line.size()) {
+            new_line.append(old_line.data() + pos, old_line.size() - pos);
+        }
+
+        total_replaced += line_hits;
+        if (first_dirty == doc_.line_count()) {
+            first_dirty = ln;
+        }
+
+        if (!old_line.empty()) {
+            std::string removed = doc_.erase_range({ln, 0}, {ln, old_line.size()});
+            record_delete({ln, 0}, std::move(removed), orig_cursor, {ln, 0}, gid);
+        }
+        if (!new_line.empty()) {
+            const Position after = doc_.insert_text({ln, 0}, new_line);
+            record_insert({ln, 0}, std::move(new_line), orig_cursor, after, gid);
+        }
+    }
+
+    if (total_replaced == 0) {
+        status_message_ = "No matches for: " + std::string(pattern);
+        return;
+    }
+
+    nesting_cache_.invalidate_from(first_dirty);
+    selection_anchor_.reset();
+    active_match_.reset();
+    cursor_ = doc_.clamp(orig_cursor);
+    preferred_vcol_ = -1;
+    status_message_ = "Replaced " + std::to_string(total_replaced) +
+                      (total_replaced == 1 ? " occurrence" : " occurrences");
+}
+
 void Editor::run_goto(std::string_view spec) {
     if (spec.empty()) {
         return;
@@ -769,6 +1038,19 @@ void Editor::apply_token(TokenOp op, TokenKind kind, char32_t ch) {
                 }
             } else if (active == TokenKind::Goto) {
                 run_goto(text);
+            } else if (active == TokenKind::ReplaceFind) {
+                if (!text.empty()) {
+                    auto check = PosixRegex::compile(text);
+                    if (!check) {
+                        status_message_ = "Invalid regex: " + check.error();
+                        return;
+                    }
+                    replace_pattern_ = text;
+                    token_kind_ = TokenKind::ReplaceWith;
+                    prompt_text_.clear();
+                }
+            } else if (active == TokenKind::ReplaceWith) {
+                run_replace_all(replace_pattern_, text);
             }
             return;
         }
@@ -843,7 +1125,10 @@ StepResult Editor::handle_event(const Event& ev) {
             case U'v': apply_macro(Macro::Paste); break;
             case U'/':
             case U'f': apply_token(TokenOp::Begin, TokenKind::Search); break;
+            case U'r': apply_token(TokenOp::Begin, TokenKind::ReplaceFind); break;
             case U'g': apply_token(TokenOp::Begin, TokenKind::Goto); break;
+            case U'k': apply_macro(Macro::ToggleComment); break;
+            case U'w': apply_macro(Macro::DeleteWordBack); break;
             case U']': apply_symbol(Symbol::JumpMatchingDelim); break;
             default: break;
         }
@@ -911,6 +1196,9 @@ StepResult Editor::handle_event(const Event& ev) {
         case KeyCode::F4:
             apply_symbol(Symbol::ToggleColorize);
             break;
+        case KeyCode::F5:
+            apply_symbol(Symbol::ToggleWordWrap);
+            break;
         default:
             break;
     }
@@ -921,13 +1209,17 @@ StepResult Editor::handle_event(const Event& ev) {
 
 CellGrid Editor::render(int cols, int rows) {
     set_viewport_size(cols, rows);
-    adjust_viewport(doc_, cursor_, cols, rows, show_line_numbers_, tab_width_, scroll_row_, scroll_col_);
+    adjust_viewport(doc_, cursor_, cols, rows, show_line_numbers_, word_wrap_, tab_width_, scroll_row_, scroll_col_);
 
     std::string_view label;
     if (token_kind_ == TokenKind::Search) {
         label = "Search: ";
     } else if (token_kind_ == TokenKind::Goto) {
         label = "Goto (line[:col]): ";
+    } else if (token_kind_ == TokenKind::ReplaceFind) {
+        label = "Replace (regex): ";
+    } else if (token_kind_ == TokenKind::ReplaceWith) {
+        label = "Replace with: ";
     }
 
     const std::string fname = filename_.string();
@@ -939,6 +1231,7 @@ CellGrid Editor::render(int cols, int rows) {
         .scroll_col = scroll_col_,
         .tab_width = tab_width_,
         .show_line_numbers = show_line_numbers_,
+        .word_wrap = word_wrap_,
         .colorize = colorize_,
         .syntax_profile = syntax_profile_,
         .nesting_cache = &nesting_cache_,
