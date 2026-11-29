@@ -1,0 +1,152 @@
+#include "controller/editor.hpp"
+#include "terminal/ansi_encoder.hpp"
+#include "terminal/raw_terminal.hpp"
+
+#include <charconv>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace {
+
+struct CliArgs {
+    std::optional<std::filesystem::path> file;
+    std::optional<std::size_t> line;
+    std::optional<std::size_t> col;
+    bool show_help = false;
+    bool show_version = false;
+};
+
+std::optional<std::size_t> parse_positive(std::string_view s) {
+    if (s.empty()) {
+        return std::nullopt;
+    }
+    std::size_t val = 0;
+    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), val);
+    if (ec != std::errc{} || ptr != s.data() + s.size() || val == 0) {
+        return std::nullopt;
+    }
+    return val;
+}
+
+CliArgs parse_cli(int argc, char* argv[]) {
+    CliArgs args;
+    for (int i = 1; i < argc; ++i) {
+        std::string_view a(argv[i]);
+        if (a == "-h" || a == "--help") {
+            args.show_help = true;
+            return args;
+        }
+        if (a == "-v" || a == "--version") {
+            args.show_version = true;
+            return args;
+        }
+        if (a.size() > 1 && a[0] == '+') {
+            if (auto ln = parse_positive(a.substr(1))) {
+                args.line = *ln;
+                continue;
+            }
+        }
+        if (!args.file) {
+            // Support file:line[:col] only when the literal path does not already exist.
+            std::filesystem::path literal(a);
+            std::error_code ec;
+            if (!std::filesystem::exists(literal, ec)) {
+                const std::size_t last_colon = a.rfind(':');
+                if (last_colon != std::string_view::npos) {
+                    if (auto n1 = parse_positive(a.substr(last_colon + 1))) {
+                        std::string_view before = a.substr(0, last_colon);
+                        const std::size_t prev_colon = before.rfind(':');
+                        if (prev_colon != std::string_view::npos) {
+                            if (auto n0 = parse_positive(before.substr(prev_colon + 1))) {
+                                args.file = std::filesystem::path(before.substr(0, prev_colon));
+                                args.line = *n0;
+                                args.col = *n1;
+                                continue;
+                            }
+                        }
+                        args.file = std::filesystem::path(before);
+                        args.line = *n1;
+                        continue;
+                    }
+                }
+            }
+            args.file = std::move(literal);
+        }
+    }
+    return args;
+}
+
+void print_help() {
+    std::cout
+        << "mod - minimal C++23 ANSI terminal editor\n\n"
+        << "Usage:\n"
+        << "  mod [file[:line[:col]]] [+line]\n\n"
+        << "Keys:\n"
+        << "  Ctrl+S        Save\n"
+        << "  Ctrl+Q        Quit (press twice if modified)\n"
+        << "  Ctrl+Z / Y    Undo / Redo\n"
+        << "  Ctrl+A        Select all\n"
+        << "  Ctrl+C/X/V    Copy (OSC 52) / Cut / Paste\n"
+        << "  Ctrl+/ or F   Regex search (F3 next match)\n"
+        << "  Ctrl+G        Go to line[:col]\n"
+        << "  F2            Toggle line numbers\n";
+}
+
+} // namespace
+
+int main(int argc, char* argv[]) {
+    const CliArgs cli = parse_cli(argc, argv);
+    if (cli.show_help) {
+        print_help();
+        return EXIT_SUCCESS;
+    }
+    if (cli.show_version) {
+        std::cout << "mod 0.1.0\n";
+        return EXIT_SUCCESS;
+    }
+
+    mod::Editor editor = cli.file ? mod::Editor::open_file(*cli.file) : mod::Editor{};
+    if (cli.line) {
+        editor.goto_position(*cli.line, cli.col.value_or(1));
+    }
+
+    auto term_res = mod::RawTerminal::open();
+    if (!term_res) {
+        std::cerr << "mod: " << term_res.error() << "\n";
+        return EXIT_FAILURE;
+    }
+    mod::RawTerminal term = std::move(*term_res);
+
+    std::optional<mod::CellGrid> prev_grid;
+    for (;;) {
+        const auto [cols, rows] = term.size();
+        mod::CellGrid next_grid = editor.render(cols, rows);
+        const std::string frame =
+            mod::AnsiEncoder::diff(prev_grid ? &*prev_grid : nullptr, next_grid);
+        if (!frame.empty() && !term.write_all(frame)) {
+            break;
+        }
+        prev_grid = std::move(next_grid);
+
+        auto ev = term.next_event();
+        if (!ev) {
+            break;
+        }
+        const mod::StepResult step = editor.handle_event(*ev);
+        if (step.osc52_copy) {
+            const std::string osc = mod::AnsiEncoder::osc52_copy(*step.osc52_copy);
+            if (!osc.empty()) {
+                (void)term.write_all(osc);
+            }
+        }
+        if (step.quit) {
+            break;
+        }
+    }
+
+    return EXIT_SUCCESS;
+}

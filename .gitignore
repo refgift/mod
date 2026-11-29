@@ -1,0 +1,5 @@
+build/
+mod
+mod_test
+*.o
+*.d

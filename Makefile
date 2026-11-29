@@ -1,0 +1,79 @@
+CXX ?= c++
+CXXFLAGS := -std=c++23 -Isrc -Wall -Wextra -Wpedantic -Wconversion -Wno-sign-conversion -O2
+DEPFLAGS := -MMD -MP
+SANFLAGS := -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1
+
+BUILD_DIR := build
+OBJ_DIR := $(BUILD_DIR)/obj
+SAN_DIR := $(BUILD_DIR)/san
+
+CORE_SRCS := \
+	src/util/utf8.cpp \
+	src/util/base64.cpp \
+	src/model/gap_buffer.cpp \
+	src/model/document.cpp \
+	src/model/undo.cpp \
+	src/terminal/ansi_decoder.cpp \
+	src/terminal/ansi_encoder.cpp \
+	src/terminal/raw_terminal.cpp \
+	src/view/cell_grid.cpp \
+	src/view/view.cpp \
+	src/controller/editor.cpp
+
+MAIN_SRC := src/main.cpp
+
+TEST_SRCS := \
+	tests/test_main.cpp \
+	tests/test_model.cpp \
+	tests/test_ansi.cpp \
+	tests/test_mvc.cpp
+
+CORE_OBJS := $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(CORE_SRCS))
+MAIN_OBJ  := $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(MAIN_SRC))
+TEST_OBJS := $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(TEST_SRCS))
+
+SAN_CORE_OBJS := $(patsubst %.cpp,$(SAN_DIR)/%.o,$(CORE_SRCS))
+SAN_TEST_OBJS := $(patsubst %.cpp,$(SAN_DIR)/%.o,$(TEST_SRCS))
+
+ALL_DEPS := $(CORE_OBJS:.o=.d) $(MAIN_OBJ:.o=.d) $(TEST_OBJS:.o=.d) \
+            $(SAN_CORE_OBJS:.o=.d) $(SAN_TEST_OBJS:.o=.d)
+
+TARGET := mod
+TEST_TARGET := mod_test
+SAN_TARGET := $(BUILD_DIR)/mod_test_san
+
+.PHONY: all test sanitize clean install
+
+all: $(TARGET)
+
+$(TARGET): $(CORE_OBJS) $(MAIN_OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+$(TEST_TARGET): $(CORE_OBJS) $(TEST_OBJS)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+$(SAN_TARGET): $(SAN_CORE_OBJS) $(SAN_TEST_OBJS)
+	$(CXX) $(CXXFLAGS) $(SANFLAGS) -o $@ $^
+
+$(OBJ_DIR)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) -c $< -o $@
+
+$(SAN_DIR)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(SANFLAGS) $(DEPFLAGS) -c $< -o $@
+
+test: $(TEST_TARGET)
+	./$(TEST_TARGET)
+
+sanitize: $(SAN_TARGET)
+	./$(SAN_TARGET)
+
+install: $(TARGET)
+	install -d /usr/local/bin
+	install -m 755 $(TARGET) /usr/local/bin/$(TARGET)
+
+clean:
+	rm -rf $(BUILD_DIR) $(TARGET) $(TEST_TARGET)
+
+-include $(ALL_DEPS)
