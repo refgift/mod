@@ -1232,6 +1232,7 @@ CellGrid Editor::render(int cols, int rows) {
         .tab_width = tab_width_,
         .show_line_numbers = show_line_numbers_,
         .word_wrap = word_wrap_,
+        .show_version = config_.show_version,
         .colorize = colorize_,
         .syntax_profile = syntax_profile_,
         .nesting_cache = &nesting_cache_,

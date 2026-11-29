@@ -45,8 +45,10 @@ ALL_DEPS := $(CORE_OBJS:.o=.d) $(MAIN_OBJ:.o=.d) $(TEST_OBJS:.o=.d) \
 TARGET := mod
 TEST_TARGET := mod_test
 SAN_TARGET := $(BUILD_DIR)/mod_test_san
+PREFIX ?= /usr/local
+MANDIR ?= $(PREFIX)/share/man/man1
 
-.PHONY: all test sanitize clean install
+.PHONY: all test sanitize clean install doc
 
 all: $(TARGET)
 
@@ -74,8 +76,12 @@ sanitize: $(SAN_TARGET)
 	./$(SAN_TARGET)
 
 install: $(TARGET)
-	install -d /usr/local/bin
-	install -m 755 $(TARGET) /usr/local/bin/$(TARGET)
+	install -d $(PREFIX)/bin
+	install -m 755 $(TARGET) $(PREFIX)/bin/$(TARGET)
+
+doc: mod.1
+	install -d $(MANDIR)
+	install -m 644 mod.1 $(MANDIR)/mod.1
 
 clean:
 	rm -rf $(BUILD_DIR) $(TARGET) $(TEST_TARGET)

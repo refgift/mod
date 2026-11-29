@@ -40,6 +40,7 @@ struct Config {
     TriState show_line_numbers = TriState::Off;
     TriState colorize = TriState::Auto;
     bool word_wrap = false;
+    bool show_version = true;
     bool system_clipboard = true;
     std::string clipboard_copy;
     std::string clipboard_paste;

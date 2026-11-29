@@ -391,4 +391,13 @@ MOD_TEST(Mvc, soft_word_wrap_f5_layout_and_caret) {
     // Underlying document is untouched
     EXPECT_EQ(ed.document().line_count(), 2u);
     EXPECT_EQ(ed.document().line_text(0), std::string("hello world again"));
+
+    // Status bar displays version by default and hides it when show_version=0
+    mod::CellGrid wide = ed.render(60, 5);
+    EXPECT_TRUE(wide.row_utf8(4).find("mod 0.1.0") != std::string::npos);
+
+    mod::Config no_ver = mod::Config::parse("show_version=0\n");
+    mod::Editor ed2(mod::Document{}, "notes.md", false, {}, no_ver);
+    mod::CellGrid g_no_ver = ed2.render(60, 5);
+    EXPECT_TRUE(g_no_ver.row_utf8(4).find("mod 0.1.0") == std::string::npos);
 }

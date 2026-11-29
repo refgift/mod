@@ -39,8 +39,12 @@ Requires a C++23 compiler (GCC 14+ or Clang 18+) and GNU Make.
 make            # build ./mod
 make test       # build and run headless ./mod_test
 make sanitize   # build and run ./mod_test with ASan + UBSan
+make install    # install mod to $(PREFIX)/bin (default /usr/local/bin)
+make doc        # install man page mod.1 to $(PREFIX)/share/man/man1
 make clean
 ```
+
+Read the manual page directly with `man -l mod.1` (or `man mod` after `make doc`).
 
 ## Usage
 

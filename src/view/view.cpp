@@ -1,6 +1,7 @@
 #include "view/view.hpp"
 
 #include "util/utf8.hpp"
+#include "version.hpp"
 
 #include <algorithm>
 #include <string>
@@ -395,6 +396,12 @@ CellGrid render(const Document& doc, const ViewState& state, int cols, int rows)
 
     std::string left;
     left.push_back(' ');
+    if (state.show_version) {
+        left.append(kProgramName);
+        left.push_back(' ');
+        left.append(kVersion);
+        left.append(" | ");
+    }
     if (state.filename.empty()) {
         left.append("[No Name]");
     } else {

@@ -2,6 +2,7 @@
 #include "controller/editor.hpp"
 #include "terminal/ansi_encoder.hpp"
 #include "terminal/raw_terminal.hpp"
+#include "version.hpp"
 
 #include <charconv>
 #include <cstdlib>
@@ -135,7 +136,7 @@ int main(int argc, char* argv[]) {
         return EXIT_SUCCESS;
     }
     if (cli.show_version) {
-        std::cout << "mod 0.1.0\n";
+        std::cout << mod::kProgramName << " " << mod::kVersion << "\n";
         return EXIT_SUCCESS;
     }
 

@@ -26,6 +26,7 @@ struct ViewState {
     int tab_width = 4;
     bool show_line_numbers = false;
     bool word_wrap = false;
+    bool show_version = true;
     bool colorize = false;
     SyntaxProfile syntax_profile = SyntaxProfile::Generic;
     NestingCache* nesting_cache = nullptr; // optional non-owning cache

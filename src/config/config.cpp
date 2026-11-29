@@ -213,6 +213,8 @@ Config Config::parse(std::string_view text) {
             if (auto t = parse_tristate(val)) cfg.colorize = *t;
         } else if (key == "word_wrap") {
             if (auto b = parse_bool(val)) cfg.word_wrap = *b;
+        } else if (key == "show_version") {
+            if (auto b = parse_bool(val)) cfg.show_version = *b;
         } else if (key == "system_clipboard") {
             if (auto b = parse_bool(val)) cfg.system_clipboard = *b;
         } else if (key == "clipboard_copy") {
@@ -269,6 +271,7 @@ std::string Config::default_config_text() {
         "# show_line_numbers=0\n"
         "# colorize=auto\n"
         "# word_wrap=0\n"
+        "# show_version=1\n"
         "\n"
         "# Clipboard\n"
         "# system_clipboard=1\n"
