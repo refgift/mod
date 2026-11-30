@@ -21,6 +21,9 @@ CORE_SRCS := \
 	src/view/cell_grid.cpp \
 	src/view/nesting.cpp \
 	src/view/view.cpp \
+	src/controller/search.cpp \
+	src/controller/prompt.cpp \
+	src/controller/keymap.cpp \
 	src/controller/editor.cpp
 
 MAIN_SRC := src/main.cpp

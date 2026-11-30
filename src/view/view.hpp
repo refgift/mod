@@ -17,6 +17,18 @@ struct MatchSpan {
     bool operator==(const MatchSpan&) const = default;
 };
 
+struct ViewportState {
+    std::size_t scroll_row = 0;
+    int scroll_col = 0;
+    int cols = 80;
+    int rows = 24;
+    int preferred_vcol = -1;
+    int tab_width = 4;
+    bool show_line_numbers = false;
+    bool word_wrap = false;
+    bool colorize = false;
+};
+
 struct ViewState {
     Position cursor{};
     std::optional<Position> selection_anchor;
