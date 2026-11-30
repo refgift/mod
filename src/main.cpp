@@ -124,7 +124,8 @@ void print_help() {
         << "  Ctrl+]        Jump to matching () / {} / []\n"
         << "  F2            Toggle line numbers\n"
         << "  F4            Toggle nesting colorization\n"
-        << "  F5            Toggle soft word wrap\n";
+        << "  F5            Toggle soft word wrap\n"
+        << "  F6            Restore crash recovery file\n";
 }
 
 } // namespace
@@ -178,8 +179,13 @@ int main(int argc, char* argv[]) {
         }
         prev_grid = std::move(next_grid);
 
-        auto ev = term.next_event();
+        const int idle_ms = (editor.modified() && editor.config().autosave_seconds > 0)
+                                ? std::min(10000, editor.config().autosave_seconds * 1000)
+                                : -1;
+        auto ev = term.next_event(idle_ms);
         if (!ev) {
+            // Terminal closed / SIGTERM / SIGHUP: atomically persist unsaved buffer.
+            (void)editor.write_recovery_if_modified();
             break;
         }
         const mod::StepResult step = editor.handle_event(*ev);
@@ -190,6 +196,7 @@ int main(int argc, char* argv[]) {
             }
         }
         if (step.quit) {
+            editor.cleanup_recovery();
             break;
         }
     }

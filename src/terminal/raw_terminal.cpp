@@ -15,24 +15,14 @@ namespace mod {
 namespace {
 
 volatile sig_atomic_t g_winch_received = 0;
-volatile sig_atomic_t g_term_fd = -1;
-termios g_saved_termios{};
-volatile sig_atomic_t g_saved_valid = 0;
+volatile sig_atomic_t g_terminate_received = 0;
 
 void handle_sigwinch(int) noexcept {
     g_winch_received = 1;
 }
 
-void handle_fatal_signal(int sig) noexcept {
-    if (g_saved_valid && g_term_fd >= 0) {
-        const std::string_view exit_seq = AnsiEncoder::exit_sequence();
-        const ssize_t ignored = ::write(STDOUT_FILENO, exit_seq.data(), exit_seq.size());
-        (void)ignored;
-        ::tcsetattr(static_cast<int>(g_term_fd), TCSAFLUSH, &g_saved_termios);
-        g_saved_valid = 0;
-    }
-    ::signal(sig, SIG_DFL);
-    ::raise(sig);
+void handle_terminate_signal(int) noexcept {
+    g_terminate_received = 1;
 }
 
 bool write_raw_fd(int fd, std::string_view bytes) noexcept {
@@ -94,8 +84,6 @@ void RawTerminal::teardown() noexcept {
         return;
     }
     active_ = false;
-    g_saved_valid = 0;
-    g_term_fd = -1;
     (void)write_raw_fd(out_fd_, AnsiEncoder::exit_sequence());
     ::tcsetattr(in_fd_, TCSAFLUSH, &saved_);
 }
@@ -119,10 +107,8 @@ std::expected<RawTerminal, std::string> RawTerminal::open() {
         return std::unexpected(std::string("tcsetattr failed: ") + std::strerror(errno));
     }
 
-    g_saved_termios = saved;
-    g_term_fd = STDIN_FILENO;
-    g_saved_valid = 1;
     g_winch_received = 0;
+    g_terminate_received = 0;
 
     struct sigaction sa_winch {};
     sa_winch.sa_handler = handle_sigwinch;
@@ -130,12 +116,12 @@ std::expected<RawTerminal, std::string> RawTerminal::open() {
     sa_winch.sa_flags = 0;
     ::sigaction(SIGWINCH, &sa_winch, nullptr);
 
-    struct sigaction sa_fatal {};
-    sa_fatal.sa_handler = handle_fatal_signal;
-    sigemptyset(&sa_fatal.sa_mask);
-    sa_fatal.sa_flags = 0;
-    ::sigaction(SIGTERM, &sa_fatal, nullptr);
-    ::sigaction(SIGHUP, &sa_fatal, nullptr);
+    struct sigaction sa_term {};
+    sa_term.sa_handler = handle_terminate_signal;
+    sigemptyset(&sa_term.sa_mask);
+    sa_term.sa_flags = 0;
+    ::sigaction(SIGTERM, &sa_term, nullptr);
+    ::sigaction(SIGHUP, &sa_term, nullptr);
 
     RawTerminal term(STDIN_FILENO, STDOUT_FILENO, saved);
     if (!term.write_all(AnsiEncoder::enter_sequence())) {
@@ -159,8 +145,15 @@ bool RawTerminal::write_all(std::string_view bytes) noexcept {
     return write_raw_fd(out_fd_, bytes);
 }
 
-std::optional<Event> RawTerminal::next_event() {
+bool RawTerminal::terminated_by_signal() const noexcept {
+    return g_terminate_received != 0;
+}
+
+std::optional<Event> RawTerminal::next_event(int idle_timeout_ms) {
     for (;;) {
+        if (g_terminate_received) {
+            return std::nullopt;
+        }
         if (!pending_.empty()) {
             Event ev = std::move(pending_.front());
             pending_.pop_front();
@@ -177,8 +170,7 @@ std::optional<Event> RawTerminal::next_event() {
         pfd.fd = in_fd_;
         pfd.events = POLLIN;
 
-        // 25 ms timeout only when disambiguating a bare Escape key; otherwise block cleanly.
-        const int timeout_ms = decoder_.has_pending_escape() ? 25 : -1;
+        const int timeout_ms = decoder_.has_pending_escape() ? 25 : idle_timeout_ms;
         const int rc = ::poll(&pfd, 1, timeout_ms);
         if (rc < 0) {
             if (errno == EINTR) {
@@ -187,10 +179,13 @@ std::optional<Event> RawTerminal::next_event() {
             return std::nullopt;
         }
         if (rc == 0) {
-            for (auto& ev : decoder_.flush_pending_escape()) {
-                pending_.push_back(std::move(ev));
+            if (decoder_.has_pending_escape()) {
+                for (auto& ev : decoder_.flush_pending_escape()) {
+                    pending_.push_back(std::move(ev));
+                }
+                continue;
             }
-            continue;
+            return TickEvent{};
         }
         if ((pfd.revents & (POLLERR | POLLNVAL)) != 0) {
             return std::nullopt;

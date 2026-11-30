@@ -60,6 +60,10 @@ struct ResizeEvent {
     bool operator==(const ResizeEvent&) const = default;
 };
 
-using Event = std::variant<KeyEvent, PasteEvent, ResizeEvent>;
+struct TickEvent {
+    bool operator==(const TickEvent&) const = default;
+};
+
+using Event = std::variant<KeyEvent, PasteEvent, ResizeEvent, TickEvent>;
 
 } // namespace mod

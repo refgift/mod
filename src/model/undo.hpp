@@ -33,6 +33,9 @@ public:
     [[nodiscard]] std::size_t undo_count() const noexcept { return undo_.size(); }
     [[nodiscard]] std::size_t redo_count() const noexcept { return redo_.size(); }
     [[nodiscard]] std::size_t total_bytes() const noexcept { return total_bytes_; }
+    [[nodiscard]] const std::deque<EditOp>& undo_entries() const noexcept { return undo_; }
+    [[nodiscard]] const std::deque<EditOp>& redo_entries() const noexcept { return redo_; }
+    void restore(std::deque<EditOp> undo_ops, std::deque<EditOp> redo_ops);
     [[nodiscard]] std::optional<std::uint64_t> peek_undo_group() const noexcept {
         return undo_.empty() ? std::nullopt : std::optional<std::uint64_t>(undo_.back().group_id);
     }

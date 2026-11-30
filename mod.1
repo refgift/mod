@@ -163,6 +163,11 @@ Toggle optional structural nesting colorization on or off.
 .B F5
 Toggle soft word wrap on or off (presentation only; the buffer is unchanged).
 .TP
+.B F6
+Restore unsaved edits from a crash recovery file
+.RI ( .<name>.mod.recovery )
+as one undoable step.
+.TP
 .B Esc
 Cancel an active prompt or clear selection.
 .SH STRUCTURAL NESTING COLORIZATION
@@ -243,6 +248,18 @@ Show
 in the status bar when
 .BR 1 .
 .TP
+.B persistent_undo=1
+Persist undo and redo history across sessions in a
+.B 0700
+per\-user temp directory, verified against the file's content fingerprint so
+external modifications never desynchronize undo history.
+.TP
+.B autosave_edits=50, autosave_seconds=60
+Write an atomic recovery file beside the edited file after this many edits or
+seconds while modified. Set either to
+.B 0
+to disable it.
+.TP
 .B system_clipboard=1
 Enable outgoing OSC 52 clipboard sequences when
 .BR 1 .
@@ -277,10 +294,28 @@ refuses to load non\-regular files (directories, FIFOs, devices), files
 containing NUL bytes, and files exceeding built\-in size or memory limits
 (default 10 MB / 50 MB). When a file is refused on load, saving back over that
 path is disabled.
+.PP
+While a buffer has unsaved edits,
+.B mod
+atomically writes a hidden recovery file
+.RI ( .<name>.mod.recovery )
+beside the file on periodic autosave and whenever
+.BR SIGTERM ,
+.BR SIGHUP ,
+or terminal disconnect occurs. On clean save or intentional quit, the recovery
+file is removed. Reopening a file with a recovery file present alerts the user
+to restore it with
+.BR F6 .
 .SH FILES
 .TP
 .I ~/.config/mod/mod.conf
 Default user configuration file.
+.TP
+.I $TMPDIR/mod\-<uid>/
+Per\-user
+.B 0700
+directory holding persistent undo histories (default
+.IR /tmp/mod\-<uid>/ ).
 .SH SEE ALSO
 .BR man (1),
 .BR regex (7)

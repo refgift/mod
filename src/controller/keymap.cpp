@@ -81,6 +81,7 @@ KeyAction map_key_event(const KeyEvent& key, TokenKind active_prompt) noexcept {
         case KeyCode::F3:        return FindNextAction{};
         case KeyCode::F4:        return SymbolAction{Symbol::ToggleColorize};
         case KeyCode::F5:        return SymbolAction{Symbol::ToggleWordWrap};
+        case KeyCode::F6:        return SymbolAction{Symbol::RestoreRecovery};
         default:                 return NoOpAction{};
     }
 }

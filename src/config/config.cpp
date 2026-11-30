@@ -215,6 +215,20 @@ Config Config::parse(std::string_view text) {
             if (auto b = parse_bool(val)) cfg.word_wrap = *b;
         } else if (key == "show_version") {
             if (auto b = parse_bool(val)) cfg.show_version = *b;
+        } else if (key == "persistent_undo") {
+            if (auto b = parse_bool(val)) cfg.persistent_undo = *b;
+        } else if (key == "autosave_edits") {
+            int n = 0;
+            const auto [p, ec] = std::from_chars(val.data(), val.data() + val.size(), n);
+            if (ec == std::errc{} && p == val.data() + val.size() && n >= 0 && n <= 100000) {
+                cfg.autosave_edits = n;
+            }
+        } else if (key == "autosave_seconds") {
+            int n = 0;
+            const auto [p, ec] = std::from_chars(val.data(), val.data() + val.size(), n);
+            if (ec == std::errc{} && p == val.data() + val.size() && n >= 0 && n <= 86400) {
+                cfg.autosave_seconds = n;
+            }
         } else if (key == "system_clipboard") {
             if (auto b = parse_bool(val)) cfg.system_clipboard = *b;
         } else if (key == "clipboard_copy") {
@@ -272,6 +286,11 @@ std::string Config::default_config_text() {
         "# colorize=auto\n"
         "# word_wrap=0\n"
         "# show_version=1\n"
+        "\n"
+        "# Data safety\n"
+        "# persistent_undo=1\n"
+        "# autosave_edits=50\n"
+        "# autosave_seconds=60\n"
         "\n"
         "# Clipboard\n"
         "# system_clipboard=1\n"

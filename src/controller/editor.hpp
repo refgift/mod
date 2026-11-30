@@ -10,6 +10,7 @@
 #include "view/nesting.hpp"
 #include "view/view.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -50,6 +51,8 @@ public:
     void set_colorize(bool enabled) noexcept;
     void set_word_wrap(bool enabled) noexcept;
     void set_syntax_profile(SyntaxProfile profile) noexcept;
+    bool write_recovery_if_modified();
+    void cleanup_recovery() noexcept;
 
     [[nodiscard]] const Document& document() const noexcept;
     [[nodiscard]] const Config& config() const noexcept;
@@ -58,6 +61,7 @@ public:
     [[nodiscard]] std::string selected_text() const;
     [[nodiscard]] bool modified() const noexcept;
     [[nodiscard]] bool save_blocked() const noexcept;
+    [[nodiscard]] bool recovery_available() const noexcept;
     [[nodiscard]] bool show_line_numbers() const noexcept;
     [[nodiscard]] bool word_wrap() const noexcept;
     [[nodiscard]] bool colorize() const noexcept;
@@ -86,7 +90,10 @@ private:
 
     bool modified_ = false;
     bool save_blocked_ = false;
+    bool recovery_available_ = false;
     bool quit_armed_ = false;
+    int edits_since_autosave_ = 0;
+    std::chrono::steady_clock::time_point last_autosave_ = std::chrono::steady_clock::now();
     std::string clipboard_;
     std::optional<std::string> pending_osc52_;
     std::string status_message_;

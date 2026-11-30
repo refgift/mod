@@ -30,6 +30,7 @@ enum class Symbol {
     ToggleLineNumbers,
     ToggleColorize,
     ToggleWordWrap,
+    RestoreRecovery,
     JumpMatchingDelim,
     ClearSelection,
 };

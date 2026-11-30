@@ -29,7 +29,7 @@ POSIX TTY
 - **Standardized ANSI, zero curses**: Uses alternate screen (`?1049h/l`), synchronized updates (`?2026h/l`), bracketed paste (`?2004h/l`), xterm `modifyOtherKeys` + Kitty CSI-u, and OSC 52 clipboard.
 - **Structural nesting colorization (optional, `F4`)**: Colors `()` (expressions / Lisp lists), `{}` (statement blocks), and `[]` (subscripts/vectors) by **independent per-kind nesting depth**, cycling a 6-color ANSI palette with no depth limit (built for deeply nested Lisp as well as C/C++), and highlights mismatched/unmatched closers in red. Skips strings and comments (including Lisp `'`, `;`, `#\(` char literals, and nested `#| ... |#` block comments). Defaults on for code files, off for plain text/Markdown, and toggles live anytime with `F4` or `--color` / `--no-color`.
 - **Local Certainty**: Value semantics, `std::expected` for fallible file I/O and terminal initialization, `std::span`/`std::string_view` borrows, RAII POSIX handles (`RawTerminal`, `UniqueFd`, `TempFileGuard`), zero raw `new`/`delete`, and zero external libraries.
-- **Data safety**: Refuses non-regular files (directories, FIFOs, devices), NUL-byte binary files, and size/memory limits; saves atomically via sibling temp file + `fchmod` + `fsync` + `rename` while following symlinks.
+- **Paper-like data safety**: Refuses non-regular files (directories, FIFOs, devices), NUL-byte binary files, and size/memory limits; saves atomically via sibling temp file + `fchmod` + `fsync` + `rename` while following symlinks; writes crash-recovery files (`.<name>.mod.recovery`) on periodic autosave and `SIGTERM`/`SIGHUP` (restorable with `F6`); persists undo/redo across sessions in a `0700` per-user directory verified by content fingerprint.
 
 ## Build & Test
 
@@ -73,6 +73,7 @@ Read the manual page directly with `man -l mod.1` (or `man mod` after `make doc`
 | `F2` | Toggle line numbers |
 | `F4` | Toggle nesting colorization on/off |
 | `F5` | Toggle soft word wrap on/off |
+| `F6` | Restore unsaved buffer from crash recovery file (undoable) |
 | `Tab` / `Shift+Tab` | Indent / unindent (respects `spaces_for_tab` & `tab_width`) |
 | `Enter` | Smart indent (keeps indent, adds a level after `{`, `(`, `[`) |
 | `Esc` | Cancel prompt or clear selection |
@@ -87,6 +88,10 @@ spaces_for_tab=0
 show_line_numbers=0        # 0, 1, or auto
 colorize=auto              # 0, 1, or auto
 word_wrap=0
+show_version=1
+persistent_undo=1          # save/restore undo history across sessions
+autosave_edits=50          # write recovery file every N edits (0 disables)
+autosave_seconds=60        # write recovery file after N idle seconds (0 disables)
 system_clipboard=1         # 0 disables outgoing OSC 52
 clipboard_copy=            # e.g. wl-copy, xclip -selection clipboard, pbcopy
 clipboard_paste=           # e.g. wl-paste --no-newline, xclip -selection clipboard -o, pbpaste
@@ -104,5 +109,5 @@ mismatch_bg=RED
 
 ## Roadmap
 
-- **Completed**: Core MVC + standardized ANSI terminal engine, per-line `GapBuffer`, safe atomic I/O, UTF-8 editing, grouped undo/redo, selection, OSC 52 + external clipboard commands + lossless bracketed paste, regex search & replace (`Ctrl+R`), `Ctrl+K` comments, `Ctrl+W`, smart indent, soft word wrap (`F5`), optional structural nesting colorization (`F4`) with independent `{}`/`()`/`[]` depth & `Ctrl+]` jump, `~/.config/mod/mod.conf`, and headless + ASan/UBSan tests.
-- **Next (planned)**: Crash-recovery autosave, persistent undo across sessions, and randomized fuzz testing.
+- **Completed**: Core MVC + standardized ANSI terminal engine, per-line `GapBuffer`, safe atomic I/O, crash-recovery autosave (`SIGTERM`/`SIGHUP` + `F6` restore), persistent undo across sessions, UTF-8 editing, grouped undo/redo, selection, OSC 52 + external clipboard commands + lossless bracketed paste, regex search & replace (`Ctrl+R`), `Ctrl+K` comments, `Ctrl+W`, smart indent, soft word wrap (`F5`), optional structural nesting colorization (`F4`) with independent `{}`/`()`/`[]` depth & `Ctrl+]` jump, `~/.config/mod/mod.conf`, `mod.1` man page, and headless + ASan/UBSan tests.
+- **Next (planned)**: Randomized fuzz testing harness.

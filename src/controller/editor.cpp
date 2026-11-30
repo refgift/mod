@@ -2,6 +2,7 @@
 
 #include "controller/keymap.hpp"
 #include "controller/search.hpp"
+#include "model/safety.hpp"
 #include "util/clipboard.hpp"
 #include "util/utf8.hpp"
 
@@ -72,6 +73,7 @@ struct EditorOps {
     ) {
         ed.undo_.record(EditOp{true, pos, std::move(text), before, after, gid});
         ed.modified_ = true;
+        ++ed.edits_since_autosave_;
     }
 
     static void record_delete(
@@ -79,6 +81,72 @@ struct EditorOps {
     ) {
         ed.undo_.record(EditOp{false, pos, std::move(text), before, after, gid});
         ed.modified_ = true;
+        ++ed.edits_since_autosave_;
+    }
+
+    static void sync_group_seq(Editor& ed) noexcept {
+        std::uint64_t max_gid = ed.group_seq_;
+        for (const auto& op : ed.undo_.undo_entries()) {
+            max_gid = std::max(max_gid, op.group_id);
+        }
+        for (const auto& op : ed.undo_.redo_entries()) {
+            max_gid = std::max(max_gid, op.group_id);
+        }
+        ed.group_seq_ = max_gid;
+    }
+
+    static void maybe_autosave(Editor& ed, bool timer_tick) {
+        if (!ed.modified_ || ed.save_blocked_ || ed.filename_.empty()) {
+            return;
+        }
+        bool due = false;
+        if (ed.config_.autosave_edits > 0 && ed.edits_since_autosave_ >= ed.config_.autosave_edits) {
+            due = true;
+        }
+        if (!due && timer_tick && ed.config_.autosave_seconds > 0) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::steady_clock::now() - ed.last_autosave_
+            ).count();
+            if (elapsed >= ed.config_.autosave_seconds) {
+                due = true;
+            }
+        }
+        if (due) {
+            (void)ed.write_recovery_if_modified();
+        }
+    }
+
+    static void do_restore_recovery(Editor& ed) {
+        if (ed.filename_.empty() || !safety::has_recovery_file(ed.filename_)) {
+            ed.status_message_ = "No recovery file";
+            return;
+        }
+        auto loaded = Document::load_file(safety::recovery_path_for(ed.filename_));
+        if (!loaded) {
+            ed.status_message_ = "Recovery load failed: " + loaded.error().message;
+            return;
+        }
+        const std::uint64_t gid = next_gid(ed);
+        const Position before = ed.cursor_;
+        const std::size_t last_ln = ed.doc_.line_count() - 1;
+        const Position doc_end{last_ln, ed.doc_.line_length(last_ln)};
+        std::string old_all = ed.doc_.erase_range({0, 0}, doc_end);
+        if (!old_all.empty()) {
+            record_delete(ed, {0, 0}, std::move(old_all), before, {0, 0}, gid);
+        }
+        std::string rec_all = loaded->all_text();
+        if (!rec_all.empty()) {
+            const Position after = ed.doc_.insert_text({0, 0}, rec_all);
+            record_insert(ed, {0, 0}, std::move(rec_all), before, after, gid);
+        }
+        ed.nesting_cache_.clear();
+        ed.cursor_ = {0, 0};
+        ed.selection_anchor_.reset();
+        ed.active_match_.reset();
+        ed.recovery_available_ = false;
+        ed.modified_ = true;
+        ed.view_.preferred_vcol = -1;
+        ed.status_message_ = "Recovered unsaved buffer — press Ctrl+S to save";
     }
 
     static void erase_selection_if_active(Editor& ed, std::uint64_t gid) {
@@ -321,6 +389,13 @@ struct EditorOps {
             return;
         }
         ed.modified_ = false;
+        ed.edits_since_autosave_ = 0;
+        ed.recovery_available_ = false;
+        ed.last_autosave_ = std::chrono::steady_clock::now();
+        safety::remove_recovery_file(ed.filename_);
+        if (ed.config_.persistent_undo) {
+            (void)safety::save_undo_history(ed.undo_, ed.doc_, ed.filename_, ed.config_.undo_dir);
+        }
         ed.status_message_ = "Saved " + ed.filename_.filename().string();
     }
 
@@ -579,10 +654,25 @@ Editor::Editor(
 Editor Editor::open_file(const std::filesystem::path& path, Config config, LoadLimits limits) {
     auto loaded = Document::load_file(path, limits);
     if (loaded) {
-        return Editor(std::move(*loaded), path, false, {}, std::move(config));
+        Editor ed(std::move(*loaded), path, false, {}, std::move(config));
+        if (ed.config_.persistent_undo) {
+            if (safety::load_undo_history(ed.undo_, ed.doc_, path, ed.config_.undo_dir)) {
+                EditorOps::sync_group_seq(ed);
+            }
+        }
+        if (safety::has_recovery_file(path)) {
+            ed.recovery_available_ = true;
+            ed.status_message_ = "Recovery found — press F6 to restore";
+        }
+        return ed;
     }
     if (loaded.error().kind == IoErrorKind::NotFound) {
-        return Editor(Document{}, path, false, "New file", std::move(config));
+        Editor ed(Document{}, path, false, "New file", std::move(config));
+        if (safety::has_recovery_file(path)) {
+            ed.recovery_available_ = true;
+            ed.status_message_ = "Recovery found — press F6 to restore";
+        }
+        return ed;
     }
     return Editor(
         Document{},
@@ -591,6 +681,26 @@ Editor Editor::open_file(const std::filesystem::path& path, Config config, LoadL
         "Read blocked (" + loaded.error().message + "); saving disabled",
         std::move(config)
     );
+}
+
+bool Editor::write_recovery_if_modified() {
+    if (!modified_ || save_blocked_ || filename_.empty()) {
+        return false;
+    }
+    auto res = safety::write_recovery_file(doc_, filename_);
+    if (!res) {
+        return false;
+    }
+    edits_since_autosave_ = 0;
+    last_autosave_ = std::chrono::steady_clock::now();
+    return true;
+}
+
+void Editor::cleanup_recovery() noexcept {
+    if (!save_blocked_ && !filename_.empty()) {
+        safety::remove_recovery_file(filename_);
+    }
+    recovery_available_ = false;
 }
 
 void Editor::set_viewport_size(int cols, int rows) noexcept {
@@ -618,6 +728,7 @@ Position Editor::cursor() const noexcept { return cursor_; }
 std::optional<Position> Editor::selection_anchor() const noexcept { return selection_anchor_; }
 bool Editor::modified() const noexcept { return modified_; }
 bool Editor::save_blocked() const noexcept { return save_blocked_; }
+bool Editor::recovery_available() const noexcept { return recovery_available_; }
 bool Editor::show_line_numbers() const noexcept { return view_.show_line_numbers; }
 bool Editor::word_wrap() const noexcept { return view_.word_wrap; }
 bool Editor::colorize() const noexcept { return view_.colorize; }
@@ -737,6 +848,9 @@ void Editor::apply_symbol(Symbol sym, char32_t ch, bool extend_selection) {
             set_word_wrap(!view_.word_wrap);
             status_message_ = view_.word_wrap ? "Word wrap: on" : "Word wrap: off";
             return;
+        case Symbol::RestoreRecovery:
+            EditorOps::do_restore_recovery(*this);
+            return;
         case Symbol::JumpMatchingDelim:
             view_.preferred_vcol = -1;
             if (auto match = find_matching_delim(doc_, cursor_, syntax_profile_)) {
@@ -854,9 +968,14 @@ StepResult Editor::handle_event(const Event& ev) {
         set_viewport_size(resize->cols, resize->rows);
         return result;
     }
+    if (std::holds_alternative<TickEvent>(ev)) {
+        EditorOps::maybe_autosave(*this, true);
+        return result;
+    }
     if (const auto* paste = std::get_if<PasteEvent>(&ev)) {
         quit_armed_ = false;
         EditorOps::handle_paste(*this, paste->text);
+        EditorOps::maybe_autosave(*this, false);
         return result;
     }
 
@@ -882,6 +1001,7 @@ StepResult Editor::handle_event(const Event& ev) {
         apply_token(tok->op, tok->kind, tok->ch);
     }
 
+    EditorOps::maybe_autosave(*this, false);
     result.osc52_copy = std::move(pending_osc52_);
     return result;
 }

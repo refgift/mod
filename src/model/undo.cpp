@@ -69,4 +69,17 @@ void UndoLog::clear() noexcept {
     total_bytes_ = 0;
 }
 
+void UndoLog::restore(std::deque<EditOp> undo_ops, std::deque<EditOp> redo_ops) {
+    clear();
+    for (const auto& op : undo_ops) {
+        total_bytes_ += op_cost(op);
+    }
+    for (const auto& op : redo_ops) {
+        total_bytes_ += op_cost(op);
+    }
+    undo_ = std::move(undo_ops);
+    redo_ = std::move(redo_ops);
+    enforce_cap();
+}
+
 } // namespace mod

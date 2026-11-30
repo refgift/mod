@@ -29,7 +29,8 @@ public:
 
     [[nodiscard]] std::pair<int, int> size() const noexcept;
     [[nodiscard]] bool write_all(std::string_view bytes) noexcept;
-    [[nodiscard]] std::optional<Event> next_event();
+    [[nodiscard]] std::optional<Event> next_event(int idle_timeout_ms = -1);
+    [[nodiscard]] bool terminated_by_signal() const noexcept;
 
 private:
     explicit RawTerminal(int in_fd, int out_fd, termios saved) noexcept;

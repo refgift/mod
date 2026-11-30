@@ -41,6 +41,10 @@ struct Config {
     TriState colorize = TriState::Auto;
     bool word_wrap = false;
     bool show_version = true;
+    bool persistent_undo = true;
+    int autosave_edits = 50;
+    int autosave_seconds = 60;
+    std::filesystem::path undo_dir;
     bool system_clipboard = true;
     std::string clipboard_copy;
     std::string clipboard_paste;

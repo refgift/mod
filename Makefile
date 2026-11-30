@@ -15,6 +15,7 @@ CORE_SRCS := \
 	src/model/gap_buffer.cpp \
 	src/model/document.cpp \
 	src/model/undo.cpp \
+	src/model/safety.cpp \
 	src/terminal/ansi_decoder.cpp \
 	src/terminal/ansi_encoder.cpp \
 	src/terminal/raw_terminal.cpp \
@@ -33,6 +34,7 @@ TEST_SRCS := \
 	tests/test_model.cpp \
 	tests/test_ansi.cpp \
 	tests/test_config.cpp \
+	tests/test_safety.cpp \
 	tests/test_mvc.cpp
 
 CORE_OBJS := $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(CORE_SRCS))
