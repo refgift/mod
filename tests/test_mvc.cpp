@@ -401,3 +401,23 @@ MOD_TEST(Mvc, soft_word_wrap_f5_layout_and_caret) {
     mod::CellGrid g_no_ver = ed2.render(60, 5);
     EXPECT_TRUE(g_no_ver.row_utf8(4).find("mod 0.1.0") == std::string::npos);
 }
+
+MOD_TEST(Mvc, goto_and_replace_keep_cursor_on_utf8_boundary) {
+    mod::Document doc;
+    (void)doc.insert_text({0, 0}, "a\xE4\xB8\xADz"); // "a中z" (bytes: 0='a', 1..3='中', 4='z')
+    mod::Editor ed(std::move(doc));
+
+    // Requesting column 3 (byte offset 2, middle of '中') must snap back to byte 1
+    ed.goto_position(1, 3);
+    EXPECT_EQ(ed.cursor().col, 1u);
+
+    // Put cursor at byte 4 ('z'), then replace "a" with "a中" shifting bytes so old offset 4 lands inside '中'
+    ed.goto_position(1, 5);
+    EXPECT_EQ(ed.cursor().col, 4u);
+    (void)send_key(ed, mod::KeyCode::Char, U'r', {.ctrl = true});
+    type_ascii(ed, "a");
+    (void)send_key(ed, mod::KeyCode::Enter);
+    type_ascii(ed, "ab"); // line becomes "ab中z" (bytes: 0='a', 1='b', 2..4='中', 5='z') -> old byte 4 is inside '中'
+    (void)send_key(ed, mod::KeyCode::Enter);
+    EXPECT_EQ(ed.cursor().col, 2u);
+}

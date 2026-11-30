@@ -39,6 +39,8 @@ Requires a C++23 compiler (GCC 14+ or Clang 18+) and GNU Make.
 make            # build ./mod
 make test       # build and run headless ./mod_test
 make sanitize   # build and run ./mod_test with ASan + UBSan
+make fuzz       # build and run randomized property-based fuzzer (build/mod_fuzz)
+make fuzz-san   # build and run fuzzer under ASan + UBSan (pass FUZZ_ARGS="--seed ... --iters ...")
 make install    # install mod to $(PREFIX)/bin (default /usr/local/bin)
 make doc        # install man page mod.1 to $(PREFIX)/share/man/man1
 make clean
@@ -109,5 +111,4 @@ mismatch_bg=RED
 
 ## Roadmap
 
-- **Completed**: Core MVC + standardized ANSI terminal engine, per-line `GapBuffer`, safe atomic I/O, crash-recovery autosave (`SIGTERM`/`SIGHUP` + `F6` restore), persistent undo across sessions, UTF-8 editing, grouped undo/redo, selection, OSC 52 + external clipboard commands + lossless bracketed paste, regex search & replace (`Ctrl+R`), `Ctrl+K` comments, `Ctrl+W`, smart indent, soft word wrap (`F5`), optional structural nesting colorization (`F4`) with independent `{}`/`()`/`[]` depth & `Ctrl+]` jump, `~/.config/mod/mod.conf`, `mod.1` man page, and headless + ASan/UBSan tests.
-- **Next (planned)**: Randomized fuzz testing harness.
+- **Completed**: Core MVC + standardized ANSI terminal engine, per-line `GapBuffer`, safe atomic I/O, crash-recovery autosave (`SIGTERM`/`SIGHUP` + `F6` restore), persistent undo across sessions, UTF-8 editing, grouped undo/redo, selection, OSC 52 + external clipboard commands + lossless bracketed paste, regex search & replace (`Ctrl+R`), `Ctrl+K` comments, `Ctrl+W`, smart indent, soft word wrap (`F5`), optional structural nesting colorization (`F4`) with independent `{}`/`()`/`[]` depth & `Ctrl+]` jump, `~/.config/mod/mod.conf`, `mod.1` man page, headless + ASan/UBSan tests, and deterministic seed-reproducible randomized fuzz testing harness (`make fuzz` / `make fuzz-san`).

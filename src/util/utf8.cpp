@@ -111,7 +111,7 @@ std::size_t char_len(std::string_view s, std::size_t offset) noexcept {
 }
 
 std::size_t prev_char(std::string_view s, std::size_t offset) noexcept {
-    if (offset == 0) {
+    if (offset == 0 || s.empty()) {
         return 0;
     }
     std::size_t pos = std::min(offset, s.size());
@@ -127,6 +127,26 @@ std::size_t prev_char(std::string_view s, std::size_t offset) noexcept {
         return std::min(offset, s.size()) - 1;
     }
     return pos;
+}
+
+std::size_t snap_to_boundary(std::string_view s, std::size_t offset) noexcept {
+    if (offset == 0 || s.empty()) {
+        return 0;
+    }
+    offset = std::min(offset, s.size());
+    if (offset == s.size() || !is_cont(static_cast<unsigned char>(s[offset]))) {
+        return offset;
+    }
+    std::size_t lead = offset;
+    std::size_t steps = 0;
+    while (lead > 0 && steps < 3 && is_cont(static_cast<unsigned char>(s[lead]))) {
+        --lead;
+        ++steps;
+    }
+    if (lead + char_len(s, lead) > offset) {
+        return lead;
+    }
+    return offset;
 }
 
 void encode(char32_t cp, std::string& out) {

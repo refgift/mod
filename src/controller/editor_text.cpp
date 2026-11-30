@@ -175,7 +175,8 @@ void EditorOps::run_search(Editor& ed, std::string_view pattern, bool from_next_
         ed.status_message_ = "Not found: " + std::string(pattern);
         return;
     }
-    ed.cursor_ = {outcome.match->line, outcome.match->start_col};
+    const std::string matched_line = ed.doc_.line_text(outcome.match->line);
+    ed.cursor_ = {outcome.match->line, utf8::snap_to_boundary(matched_line, outcome.match->start_col)};
     ed.selection_anchor_.reset();
     ed.active_match_ = outcome.match;
     ed.view_.preferred_vcol = -1;
@@ -224,6 +225,7 @@ void EditorOps::run_replace_all(Editor& ed, std::string_view pattern, std::strin
     ed.selection_anchor_.reset();
     ed.active_match_.reset();
     ed.cursor_ = ed.doc_.clamp(orig_cursor);
+    ed.cursor_.col = utf8::snap_to_boundary(ed.doc_.line_text(ed.cursor_.line), ed.cursor_.col);
     ed.view_.preferred_vcol = -1;
     ed.status_message_ = "Replaced " + std::to_string(total_replaced) +
                          (total_replaced == 1 ? " occurrence" : " occurrences");

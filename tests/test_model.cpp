@@ -218,6 +218,21 @@ MOD_TEST(Model, utf8_and_base64_helpers) {
     EXPECT_EQ(mod::utf8::prev_char(sample, 10), 6u);
     EXPECT_EQ(mod::utf8::prev_char(sample, 6), 3u);
     EXPECT_EQ(mod::utf8::prev_char(sample, 3), 1u);
+    EXPECT_EQ(mod::utf8::prev_char("", 0), 0u);
+    EXPECT_EQ(mod::utf8::prev_char("", 1), 0u);
+    EXPECT_EQ(mod::utf8::prev_char("", 64), 0u);
+
+    // snap_to_boundary always lands on a valid UTF-8 character start (or string end)
+    EXPECT_EQ(mod::utf8::snap_to_boundary(sample, 0), 0u);
+    EXPECT_EQ(mod::utf8::snap_to_boundary(sample, 1), 1u);
+    EXPECT_EQ(mod::utf8::snap_to_boundary(sample, 2), 1u); // inside é
+    EXPECT_EQ(mod::utf8::snap_to_boundary(sample, 4), 3u); // inside 中
+    EXPECT_EQ(mod::utf8::snap_to_boundary(sample, 5), 3u); // inside 中
+    EXPECT_EQ(mod::utf8::snap_to_boundary(sample, 7), 6u); // inside 🚀
+    EXPECT_EQ(mod::utf8::snap_to_boundary(sample, 9), 6u); // inside 🚀
+    EXPECT_EQ(mod::utf8::snap_to_boundary(sample, 10), 10u);
+    EXPECT_EQ(mod::utf8::snap_to_boundary(sample, 99), 10u);
+    EXPECT_EQ(mod::utf8::snap_to_boundary("", 5), 0u);
 
     EXPECT_EQ(mod::base64::encode(""), std::string(""));
     EXPECT_EQ(mod::base64::encode("f"), std::string("Zg=="));

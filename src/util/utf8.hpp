@@ -9,6 +9,7 @@ namespace mod::utf8 {
 
 [[nodiscard]] std::size_t char_len(std::string_view s, std::size_t offset) noexcept;
 [[nodiscard]] std::size_t prev_char(std::string_view s, std::size_t offset) noexcept;
+[[nodiscard]] std::size_t snap_to_boundary(std::string_view s, std::size_t offset) noexcept;
 [[nodiscard]] std::pair<char32_t, std::size_t> decode(std::string_view s, std::size_t offset) noexcept;
 void encode(char32_t cp, std::string& out);
 [[nodiscard]] std::string encode_one(char32_t cp);

@@ -140,9 +140,10 @@ std::string Editor::selected_text() const {
 void Editor::goto_position(std::size_t one_based_line, std::size_t one_based_col) {
     const std::size_t target_line =
         (one_based_line == 0) ? 0 : std::min(one_based_line - 1, doc_.line_count() - 1);
-    const std::size_t target_col =
-        (one_based_col <= 1) ? 0 : std::min(one_based_col - 1, doc_.line_length(target_line));
-    cursor_ = doc_.clamp({target_line, target_col});
+    const std::string line_text = doc_.line_text(target_line);
+    const std::size_t raw_col =
+        (one_based_col <= 1) ? 0 : std::min(one_based_col - 1, line_text.size());
+    cursor_ = {target_line, utf8::snap_to_boundary(line_text, raw_col)};
     selection_anchor_.reset();
     view_.preferred_vcol = -1;
 }

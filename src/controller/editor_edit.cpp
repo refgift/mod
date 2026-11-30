@@ -140,6 +140,7 @@ void EditorOps::do_undo(Editor& ed) {
         }
         ed.nesting_cache_.invalidate_from(op.pos.line);
         ed.cursor_ = ed.doc_.clamp(op.cursor_before);
+        ed.cursor_.col = utf8::snap_to_boundary(ed.doc_.line_text(ed.cursor_.line), ed.cursor_.col);
         ed.undo_.push_redo(std::move(op));
     };
     apply_inverse(std::move(*first));
@@ -178,6 +179,7 @@ void EditorOps::do_redo(Editor& ed) {
         }
         ed.nesting_cache_.invalidate_from(op.pos.line);
         ed.cursor_ = ed.doc_.clamp(op.cursor_after);
+        ed.cursor_.col = utf8::snap_to_boundary(ed.doc_.line_text(ed.cursor_.line), ed.cursor_.col);
         ed.undo_.push_undo_without_clearing_redo(std::move(op));
     };
     reapply(std::move(*first));
