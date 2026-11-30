@@ -25,6 +25,10 @@ CORE_SRCS := \
 	src/controller/search.cpp \
 	src/controller/prompt.cpp \
 	src/controller/keymap.cpp \
+	src/controller/editor_motion.cpp \
+	src/controller/editor_edit.cpp \
+	src/controller/editor_text.cpp \
+	src/controller/editor_io.cpp \
 	src/controller/editor.cpp
 
 MAIN_SRC := src/main.cpp

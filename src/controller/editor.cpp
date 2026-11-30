@@ -1,5 +1,6 @@
 #include "controller/editor.hpp"
 
+#include "controller/editor_ops.hpp"
 #include "controller/keymap.hpp"
 #include "controller/search.hpp"
 #include "model/safety.hpp"
@@ -7,33 +8,10 @@
 #include "util/utf8.hpp"
 
 #include <algorithm>
-#include <cctype>
 
 namespace mod {
 
 namespace {
-
-bool is_word_byte(unsigned char c) noexcept {
-    return std::isalnum(c) != 0 || c == '_' || c >= 0x80;
-}
-
-std::string leading_whitespace(std::string_view line) {
-    std::size_t i = 0;
-    while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) {
-        ++i;
-    }
-    return std::string(line.substr(0, i));
-}
-
-std::string_view comment_prefix_for(SyntaxProfile profile) noexcept {
-    switch (profile) {
-        case SyntaxProfile::CLike: return "//";
-        case SyntaxProfile::Lisp:  return ";";
-        case SyntaxProfile::Hash:
-        case SyntaxProfile::Generic:
-        default:                   return "#";
-    }
-}
 
 bool resolve_tristate(TriState t, bool auto_default) noexcept {
     switch (t) {
@@ -44,592 +22,7 @@ bool resolve_tristate(TriState t, bool auto_default) noexcept {
     return auto_default;
 }
 
-std::size_t prev_word_col(std::string_view line, std::size_t start_col) noexcept {
-    std::size_t pos = start_col;
-    while (pos > 0) {
-        const std::size_t p = utf8::prev_char(line, pos);
-        if (is_word_byte(static_cast<unsigned char>(line[p]))) {
-            break;
-        }
-        pos = p;
-    }
-    while (pos > 0) {
-        const std::size_t p = utf8::prev_char(line, pos);
-        if (!is_word_byte(static_cast<unsigned char>(line[p]))) {
-            break;
-        }
-        pos = p;
-    }
-    return pos;
-}
-
 } // namespace
-
-struct EditorOps {
-    static std::uint64_t next_gid(Editor& ed) noexcept { return ++ed.group_seq_; }
-
-    static void record_insert(
-        Editor& ed, Position pos, std::string text, Position before, Position after, std::uint64_t gid
-    ) {
-        ed.undo_.record(EditOp{true, pos, std::move(text), before, after, gid});
-        ed.modified_ = true;
-        ++ed.edits_since_autosave_;
-    }
-
-    static void record_delete(
-        Editor& ed, Position pos, std::string text, Position before, Position after, std::uint64_t gid
-    ) {
-        ed.undo_.record(EditOp{false, pos, std::move(text), before, after, gid});
-        ed.modified_ = true;
-        ++ed.edits_since_autosave_;
-    }
-
-    static void sync_group_seq(Editor& ed) noexcept {
-        std::uint64_t max_gid = ed.group_seq_;
-        for (const auto& op : ed.undo_.undo_entries()) {
-            max_gid = std::max(max_gid, op.group_id);
-        }
-        for (const auto& op : ed.undo_.redo_entries()) {
-            max_gid = std::max(max_gid, op.group_id);
-        }
-        ed.group_seq_ = max_gid;
-    }
-
-    static void maybe_autosave(Editor& ed, bool timer_tick) {
-        if (!ed.modified_ || ed.save_blocked_ || ed.filename_.empty()) {
-            return;
-        }
-        bool due = false;
-        if (ed.config_.autosave_edits > 0 && ed.edits_since_autosave_ >= ed.config_.autosave_edits) {
-            due = true;
-        }
-        if (!due && timer_tick && ed.config_.autosave_seconds > 0) {
-            const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
-                std::chrono::steady_clock::now() - ed.last_autosave_
-            ).count();
-            if (elapsed >= ed.config_.autosave_seconds) {
-                due = true;
-            }
-        }
-        if (due) {
-            (void)ed.write_recovery_if_modified();
-        }
-    }
-
-    static void do_restore_recovery(Editor& ed) {
-        if (ed.filename_.empty() || !safety::has_recovery_file(ed.filename_)) {
-            ed.status_message_ = "No recovery file";
-            return;
-        }
-        auto loaded = Document::load_file(safety::recovery_path_for(ed.filename_));
-        if (!loaded) {
-            ed.status_message_ = "Recovery load failed: " + loaded.error().message;
-            return;
-        }
-        const std::uint64_t gid = next_gid(ed);
-        const Position before = ed.cursor_;
-        const std::size_t last_ln = ed.doc_.line_count() - 1;
-        const Position doc_end{last_ln, ed.doc_.line_length(last_ln)};
-        std::string old_all = ed.doc_.erase_range({0, 0}, doc_end);
-        if (!old_all.empty()) {
-            record_delete(ed, {0, 0}, std::move(old_all), before, {0, 0}, gid);
-        }
-        std::string rec_all = loaded->all_text();
-        if (!rec_all.empty()) {
-            const Position after = ed.doc_.insert_text({0, 0}, rec_all);
-            record_insert(ed, {0, 0}, std::move(rec_all), before, after, gid);
-        }
-        ed.nesting_cache_.clear();
-        ed.cursor_ = {0, 0};
-        ed.selection_anchor_.reset();
-        ed.active_match_.reset();
-        ed.recovery_available_ = false;
-        ed.modified_ = true;
-        ed.view_.preferred_vcol = -1;
-        ed.status_message_ = "Recovered unsaved buffer — press Ctrl+S to save";
-    }
-
-    static void erase_selection_if_active(Editor& ed, std::uint64_t gid) {
-        if (!ed.selection_anchor_ || *ed.selection_anchor_ == ed.cursor_) {
-            ed.selection_anchor_.reset();
-            return;
-        }
-        const Position a = std::min(*ed.selection_anchor_, ed.cursor_);
-        const Position b = std::max(*ed.selection_anchor_, ed.cursor_);
-        const Position before = ed.cursor_;
-        std::string removed = ed.doc_.erase_range(a, b);
-        ed.nesting_cache_.invalidate_from(a.line);
-        ed.cursor_ = a;
-        ed.selection_anchor_.reset();
-        if (!removed.empty()) {
-            record_delete(ed, a, std::move(removed), before, ed.cursor_, gid);
-        }
-    }
-
-    static void insert_at_cursor(Editor& ed, std::string_view text) {
-        if (text.empty()) {
-            return;
-        }
-        const std::uint64_t gid = next_gid(ed);
-        erase_selection_if_active(ed, gid);
-        const Position before = ed.cursor_;
-        const Position after = ed.doc_.insert_text(ed.cursor_, text);
-        ed.nesting_cache_.invalidate_from(before.line);
-        ed.cursor_ = after;
-        record_insert(ed, before, std::string(text), before, after, gid);
-        ed.active_match_.reset();
-        ed.view_.preferred_vcol = -1;
-    }
-
-    static void move_cursor(Editor& ed, Position target, bool extend) noexcept {
-        if (extend) {
-            if (!ed.selection_anchor_) {
-                ed.selection_anchor_ = ed.cursor_;
-            }
-        } else {
-            ed.selection_anchor_.reset();
-        }
-        ed.cursor_ = ed.doc_.clamp(target);
-    }
-
-    static void move_vertical(Editor& ed, std::ptrdiff_t delta, bool extend) {
-        if (ed.view_.preferred_vcol < 0) {
-            ed.view_.preferred_vcol =
-                utf8::visual_column(ed.doc_.line_text(ed.cursor_.line), ed.cursor_.col, ed.view_.tab_width);
-        }
-        const auto max_line = static_cast<std::ptrdiff_t>(ed.doc_.line_count() - 1);
-        const std::ptrdiff_t raw = static_cast<std::ptrdiff_t>(ed.cursor_.line) + delta;
-        if (raw < 0) {
-            move_cursor(ed, {0, 0}, extend);
-            return;
-        }
-        if (raw > max_line) {
-            const auto last = static_cast<std::size_t>(max_line);
-            move_cursor(ed, {last, ed.doc_.line_length(last)}, extend);
-            return;
-        }
-        const auto target_line = static_cast<std::size_t>(raw);
-        const std::size_t col = utf8::byte_offset_for_visual_col(
-            ed.doc_.line_text(target_line), ed.view_.preferred_vcol, ed.view_.tab_width
-        );
-        move_cursor(ed, {target_line, col}, extend);
-    }
-
-    static void move_word(Editor& ed, bool forward, bool extend) {
-        ed.view_.preferred_vcol = -1;
-        if (!forward) {
-            if (ed.cursor_.col == 0) {
-                if (ed.cursor_.line > 0) {
-                    const std::size_t prev = ed.cursor_.line - 1;
-                    move_cursor(ed, {prev, ed.doc_.line_length(prev)}, extend);
-                }
-                return;
-            }
-            const std::string line = ed.doc_.line_text(ed.cursor_.line);
-            move_cursor(ed, {ed.cursor_.line, prev_word_col(line, ed.cursor_.col)}, extend);
-            return;
-        }
-
-        const std::string line = ed.doc_.line_text(ed.cursor_.line);
-        if (ed.cursor_.col >= line.size()) {
-            if (ed.cursor_.line + 1 < ed.doc_.line_count()) {
-                move_cursor(ed, {ed.cursor_.line + 1, 0}, extend);
-            }
-            return;
-        }
-        std::size_t pos = ed.cursor_.col;
-        while (pos < line.size() && is_word_byte(static_cast<unsigned char>(line[pos]))) {
-            pos += std::max<std::size_t>(1, utf8::char_len(line, pos));
-        }
-        while (pos < line.size() && !is_word_byte(static_cast<unsigned char>(line[pos]))) {
-            pos += std::max<std::size_t>(1, utf8::char_len(line, pos));
-        }
-        move_cursor(ed, {ed.cursor_.line, pos}, extend);
-    }
-
-    static void do_backspace(Editor& ed) {
-        ed.view_.preferred_vcol = -1;
-        ed.active_match_.reset();
-        if (ed.selection_anchor_ && *ed.selection_anchor_ != ed.cursor_) {
-            erase_selection_if_active(ed, next_gid(ed));
-            return;
-        }
-        ed.selection_anchor_.reset();
-        if (ed.cursor_.col > 0) {
-            const std::string line = ed.doc_.line_text(ed.cursor_.line);
-            const Position before = ed.cursor_;
-            const Position a{ed.cursor_.line, utf8::prev_char(line, ed.cursor_.col)};
-            std::string removed = ed.doc_.erase_range(a, ed.cursor_);
-            ed.nesting_cache_.invalidate_from(a.line);
-            ed.cursor_ = a;
-            record_delete(ed, a, std::move(removed), before, ed.cursor_, next_gid(ed));
-        } else if (ed.cursor_.line > 0) {
-            const Position before = ed.cursor_;
-            const Position a{ed.cursor_.line - 1, ed.doc_.line_length(ed.cursor_.line - 1)};
-            std::string removed = ed.doc_.erase_range(a, ed.cursor_);
-            ed.nesting_cache_.invalidate_from(a.line);
-            ed.cursor_ = a;
-            record_delete(ed, a, std::move(removed), before, ed.cursor_, next_gid(ed));
-        }
-    }
-
-    static void do_delete(Editor& ed) {
-        ed.view_.preferred_vcol = -1;
-        ed.active_match_.reset();
-        if (ed.selection_anchor_ && *ed.selection_anchor_ != ed.cursor_) {
-            erase_selection_if_active(ed, next_gid(ed));
-            return;
-        }
-        ed.selection_anchor_.reset();
-        const std::size_t len = ed.doc_.line_length(ed.cursor_.line);
-        if (ed.cursor_.col < len) {
-            const std::string line = ed.doc_.line_text(ed.cursor_.line);
-            const std::size_t step = std::max<std::size_t>(1, utf8::char_len(line, ed.cursor_.col));
-            const Position before = ed.cursor_;
-            std::string removed = ed.doc_.erase_range(ed.cursor_, {ed.cursor_.line, ed.cursor_.col + step});
-            ed.nesting_cache_.invalidate_from(ed.cursor_.line);
-            record_delete(ed, ed.cursor_, std::move(removed), before, ed.cursor_, next_gid(ed));
-        } else if (ed.cursor_.line + 1 < ed.doc_.line_count()) {
-            const Position before = ed.cursor_;
-            std::string removed = ed.doc_.erase_range(ed.cursor_, {ed.cursor_.line + 1, 0});
-            ed.nesting_cache_.invalidate_from(ed.cursor_.line);
-            record_delete(ed, ed.cursor_, std::move(removed), before, ed.cursor_, next_gid(ed));
-        }
-    }
-
-    static void do_undo(Editor& ed) {
-        ed.view_.preferred_vcol = -1;
-        ed.selection_anchor_.reset();
-        ed.active_match_.reset();
-        auto first = ed.undo_.pop_undo();
-        if (!first) {
-            ed.status_message_ = "Nothing to undo";
-            return;
-        }
-        const std::uint64_t gid = first->group_id;
-        auto apply_inverse = [&](EditOp op) {
-            if (op.is_insert) {
-                (void)ed.doc_.erase_range(op.pos, op.cursor_after);
-            } else {
-                (void)ed.doc_.insert_text(op.pos, op.text);
-            }
-            ed.nesting_cache_.invalidate_from(op.pos.line);
-            ed.cursor_ = ed.doc_.clamp(op.cursor_before);
-            ed.undo_.push_redo(std::move(op));
-        };
-        apply_inverse(std::move(*first));
-        while (gid != 0 && ed.undo_.peek_undo_group() == gid) {
-            if (auto next = ed.undo_.pop_undo()) {
-                apply_inverse(std::move(*next));
-            }
-        }
-        ed.modified_ = true;
-    }
-
-    static void do_redo(Editor& ed) {
-        ed.view_.preferred_vcol = -1;
-        ed.selection_anchor_.reset();
-        ed.active_match_.reset();
-        auto first = ed.undo_.pop_redo();
-        if (!first) {
-            ed.status_message_ = "Nothing to redo";
-            return;
-        }
-        const std::uint64_t gid = first->group_id;
-        auto reapply = [&](EditOp op) {
-            if (op.is_insert) {
-                op.cursor_after = ed.doc_.insert_text(op.pos, op.text);
-            } else {
-                Position end = op.pos;
-                for (const char c : op.text) {
-                    if (c == '\n') {
-                        ++end.line;
-                        end.col = 0;
-                    } else {
-                        ++end.col;
-                    }
-                }
-                (void)ed.doc_.erase_range(op.pos, end);
-            }
-            ed.nesting_cache_.invalidate_from(op.pos.line);
-            ed.cursor_ = ed.doc_.clamp(op.cursor_after);
-            ed.undo_.push_undo_without_clearing_redo(std::move(op));
-        };
-        reapply(std::move(*first));
-        while (gid != 0 && ed.undo_.peek_redo_group() == gid) {
-            if (auto next = ed.undo_.pop_redo()) {
-                reapply(std::move(*next));
-            }
-        }
-        ed.modified_ = true;
-    }
-
-    static void copy_to_clipboards(Editor& ed, std::string text) {
-        ed.clipboard_ = text;
-        if (!ed.config_.clipboard_copy.empty()) {
-            (void)clipboard::run_copy_command(ed.config_.clipboard_copy, text);
-        }
-        if (ed.config_.system_clipboard) {
-            ed.pending_osc52_ = std::move(text);
-        }
-    }
-
-    static void do_save(Editor& ed) {
-        if (ed.save_blocked_) {
-            ed.status_message_ = "Save blocked: file failed safety checks on load";
-            return;
-        }
-        if (ed.filename_.empty()) {
-            ed.status_message_ = "No filename";
-            return;
-        }
-        auto res = ed.doc_.save_file(ed.filename_);
-        if (!res) {
-            ed.status_message_ = "Save failed: " + res.error().message;
-            return;
-        }
-        ed.modified_ = false;
-        ed.edits_since_autosave_ = 0;
-        ed.recovery_available_ = false;
-        ed.last_autosave_ = std::chrono::steady_clock::now();
-        safety::remove_recovery_file(ed.filename_);
-        if (ed.config_.persistent_undo) {
-            (void)safety::save_undo_history(ed.undo_, ed.doc_, ed.filename_, ed.config_.undo_dir);
-        }
-        ed.status_message_ = "Saved " + ed.filename_.filename().string();
-    }
-
-    static void do_enter_indent(Editor& ed) {
-        const std::uint64_t gid = next_gid(ed);
-        erase_selection_if_active(ed, gid);
-        const std::string line = ed.doc_.line_text(ed.cursor_.line);
-        const std::string_view prefix = std::string_view(line).substr(0, ed.cursor_.col);
-        std::string indent = leading_whitespace(prefix);
-
-        std::size_t scan = prefix.size();
-        while (scan > 0 && (prefix[scan - 1] == ' ' || prefix[scan - 1] == '\t')) {
-            --scan;
-        }
-        if (scan > 0 && (prefix[scan - 1] == '{' || prefix[scan - 1] == '(' || prefix[scan - 1] == '[')) {
-            if (ed.config_.spaces_for_tab) {
-                indent.append(static_cast<std::size_t>(ed.view_.tab_width), ' ');
-            } else {
-                indent.push_back('\t');
-            }
-        }
-
-        std::string inserted;
-        inserted.reserve(1 + indent.size());
-        inserted.push_back('\n');
-        inserted.append(indent);
-
-        const Position before = ed.cursor_;
-        const Position after = ed.doc_.insert_text(ed.cursor_, inserted);
-        ed.nesting_cache_.invalidate_from(before.line);
-        ed.cursor_ = after;
-        record_insert(ed, before, std::move(inserted), before, after, gid);
-        ed.active_match_.reset();
-        ed.view_.preferred_vcol = -1;
-    }
-
-    static void do_unindent(Editor& ed) {
-        const std::string line = ed.doc_.line_text(ed.cursor_.line);
-        std::size_t remove_count = 0;
-        if (!line.empty() && line[0] == '\t') {
-            remove_count = 1;
-        } else {
-            while (remove_count < static_cast<std::size_t>(ed.view_.tab_width) &&
-                   remove_count < line.size() && line[remove_count] == ' ') {
-                ++remove_count;
-            }
-        }
-        if (remove_count == 0) {
-            return;
-        }
-        const Position before = ed.cursor_;
-        std::string removed = ed.doc_.erase_range({ed.cursor_.line, 0}, {ed.cursor_.line, remove_count});
-        ed.nesting_cache_.invalidate_from(ed.cursor_.line);
-        ed.cursor_.col = (ed.cursor_.col > remove_count) ? (ed.cursor_.col - remove_count) : 0;
-        ed.selection_anchor_.reset();
-        record_delete(ed, {ed.cursor_.line, 0}, std::move(removed), before, ed.cursor_, next_gid(ed));
-        ed.view_.preferred_vcol = -1;
-    }
-
-    static void do_toggle_comment(Editor& ed) {
-        const std::string_view token = comment_prefix_for(ed.syntax_profile_);
-        std::size_t first_line = ed.cursor_.line;
-        std::size_t last_line = ed.cursor_.line;
-        if (ed.selection_anchor_ && *ed.selection_anchor_ != ed.cursor_) {
-            const Position a = std::min(*ed.selection_anchor_, ed.cursor_);
-            const Position b = std::max(*ed.selection_anchor_, ed.cursor_);
-            first_line = a.line;
-            last_line = b.line;
-            if (b.col == 0 && last_line > first_line) {
-                --last_line;
-            }
-        }
-
-        bool has_non_empty = false;
-        bool all_commented = true;
-        for (std::size_t ln = first_line; ln <= last_line; ++ln) {
-            const std::string text = ed.doc_.line_text(ln);
-            const std::size_t indent_len = leading_whitespace(text).size();
-            if (indent_len == text.size()) {
-                continue;
-            }
-            has_non_empty = true;
-            if (!std::string_view(text).substr(indent_len).starts_with(token)) {
-                all_commented = false;
-                break;
-            }
-        }
-        const bool uncomment = has_non_empty && all_commented;
-
-        const std::uint64_t gid = next_gid(ed);
-        const Position orig_cursor = ed.cursor_;
-        std::string insert_prefix(token);
-        insert_prefix.push_back(' ');
-
-        for (std::size_t ln = first_line; ln <= last_line; ++ln) {
-            const std::string text = ed.doc_.line_text(ln);
-            const std::size_t indent_len = leading_whitespace(text).size();
-            if (uncomment) {
-                const std::string_view rest = std::string_view(text).substr(indent_len);
-                if (!rest.starts_with(token)) {
-                    continue;
-                }
-                std::size_t remove_len = token.size();
-                if (rest.size() > remove_len && rest[remove_len] == ' ') {
-                    ++remove_len;
-                }
-                const Position pos{ln, indent_len};
-                std::string removed = ed.doc_.erase_range(pos, {ln, indent_len + remove_len});
-                if (ln == ed.cursor_.line) {
-                    if (ed.cursor_.col > indent_len + remove_len) {
-                        ed.cursor_.col -= remove_len;
-                    } else if (ed.cursor_.col > indent_len) {
-                        ed.cursor_.col = indent_len;
-                    }
-                }
-                record_delete(ed, pos, std::move(removed), orig_cursor, ed.cursor_, gid);
-            } else {
-                if (indent_len == text.size() && first_line != last_line) {
-                    continue;
-                }
-                const Position pos{ln, indent_len};
-                const Position after = ed.doc_.insert_text(pos, insert_prefix);
-                if (ln == ed.cursor_.line && ed.cursor_.col >= indent_len) {
-                    ed.cursor_.col += insert_prefix.size();
-                }
-                record_insert(ed, pos, insert_prefix, orig_cursor, after, gid);
-            }
-        }
-        ed.nesting_cache_.invalidate_from(first_line);
-        ed.selection_anchor_.reset();
-        ed.active_match_.reset();
-        ed.view_.preferred_vcol = -1;
-    }
-
-    static void do_delete_word_back(Editor& ed) {
-        ed.view_.preferred_vcol = -1;
-        ed.active_match_.reset();
-        if (ed.selection_anchor_ && *ed.selection_anchor_ != ed.cursor_) {
-            erase_selection_if_active(ed, next_gid(ed));
-            return;
-        }
-        ed.selection_anchor_.reset();
-        if (ed.cursor_.col == 0) {
-            do_backspace(ed);
-            return;
-        }
-        const std::string line = ed.doc_.line_text(ed.cursor_.line);
-        const Position before = ed.cursor_;
-        const Position a{ed.cursor_.line, prev_word_col(line, ed.cursor_.col)};
-        std::string removed = ed.doc_.erase_range(a, ed.cursor_);
-        ed.nesting_cache_.invalidate_from(a.line);
-        ed.cursor_ = a;
-        record_delete(ed, a, std::move(removed), before, ed.cursor_, next_gid(ed));
-    }
-
-    static void handle_paste(Editor& ed, std::string_view text) {
-        if (text.empty()) {
-            return;
-        }
-        if (ed.prompt_.active()) {
-            ed.prompt_.paste_first_line(text);
-            return;
-        }
-        insert_at_cursor(ed, text);
-    }
-
-    static void run_search(Editor& ed, std::string_view pattern, bool from_next_char) {
-        const SearchOutcome outcome = find_next_match(ed.doc_, ed.cursor_, pattern, from_next_char);
-        if (!outcome.error.empty()) {
-            ed.active_match_.reset();
-            ed.status_message_ = outcome.error;
-            return;
-        }
-        if (!outcome.match) {
-            ed.active_match_.reset();
-            ed.status_message_ = "Not found: " + std::string(pattern);
-            return;
-        }
-        ed.cursor_ = {outcome.match->line, outcome.match->start_col};
-        ed.selection_anchor_.reset();
-        ed.active_match_ = outcome.match;
-        ed.view_.preferred_vcol = -1;
-        if (outcome.wrapped) {
-            ed.status_message_ = "Wrapped search";
-        }
-    }
-
-    static void run_replace_all(Editor& ed, std::string_view pattern, std::string_view replacement) {
-        if (pattern.empty()) {
-            return;
-        }
-        auto re = PosixRegex::compile(pattern);
-        if (!re) {
-            ed.status_message_ = "Invalid regex: " + re.error();
-            return;
-        }
-        const std::uint64_t gid = next_gid(ed);
-        const Position orig_cursor = ed.cursor_;
-        std::size_t total_replaced = 0;
-        std::size_t first_dirty = ed.doc_.line_count();
-
-        for (std::size_t ln = 0; ln < ed.doc_.line_count(); ++ln) {
-            const std::string old_line = ed.doc_.line_text(ln);
-            LineReplaceResult line_res = replace_in_line(old_line, *re, replacement);
-            if (line_res.count == 0) {
-                continue;
-            }
-            total_replaced += line_res.count;
-            if (first_dirty == ed.doc_.line_count()) {
-                first_dirty = ln;
-            }
-            if (!old_line.empty()) {
-                std::string removed = ed.doc_.erase_range({ln, 0}, {ln, old_line.size()});
-                record_delete(ed, {ln, 0}, std::move(removed), orig_cursor, {ln, 0}, gid);
-            }
-            if (!line_res.text.empty()) {
-                const Position after = ed.doc_.insert_text({ln, 0}, line_res.text);
-                record_insert(ed, {ln, 0}, std::move(line_res.text), orig_cursor, after, gid);
-            }
-        }
-
-        if (total_replaced == 0) {
-            ed.status_message_ = "No matches for: " + std::string(pattern);
-            return;
-        }
-        ed.nesting_cache_.invalidate_from(first_dirty);
-        ed.selection_anchor_.reset();
-        ed.active_match_.reset();
-        ed.cursor_ = ed.doc_.clamp(orig_cursor);
-        ed.view_.preferred_vcol = -1;
-        ed.status_message_ = "Replaced " + std::to_string(total_replaced) +
-                             (total_replaced == 1 ? " occurrence" : " occurrences");
-    }
-};
 
 Editor::Editor(
     Document doc,
@@ -655,10 +48,9 @@ Editor Editor::open_file(const std::filesystem::path& path, Config config, LoadL
     auto loaded = Document::load_file(path, limits);
     if (loaded) {
         Editor ed(std::move(*loaded), path, false, {}, std::move(config));
-        if (ed.config_.persistent_undo) {
-            if (safety::load_undo_history(ed.undo_, ed.doc_, path, ed.config_.undo_dir)) {
-                EditorOps::sync_group_seq(ed);
-            }
+        if (ed.config_.persistent_undo &&
+            safety::load_undo_history(ed.undo_, ed.doc_, path, ed.config_.undo_dir)) {
+            EditorOps::sync_group_seq(ed);
         }
         if (safety::has_recovery_file(path)) {
             ed.recovery_available_ = true;
@@ -687,8 +79,7 @@ bool Editor::write_recovery_if_modified() {
     if (!modified_ || save_blocked_ || filename_.empty()) {
         return false;
     }
-    auto res = safety::write_recovery_file(doc_, filename_);
-    if (!res) {
+    if (!safety::write_recovery_file(doc_, filename_)) {
         return false;
     }
     edits_since_autosave_ = 0;
@@ -764,39 +155,15 @@ void Editor::apply_symbol(Symbol sym, char32_t ch, bool extend_selection) {
         case Symbol::InsertChar:
             if (ch != 0) EditorOps::insert_at_cursor(*this, utf8::encode_one(ch));
             return;
-        case Symbol::Newline:
-            EditorOps::insert_at_cursor(*this, "\n");
-            return;
-        case Symbol::Left:
-            view_.preferred_vcol = -1;
-            if (!extend_selection && selection_anchor_ && *selection_anchor_ != cursor_) {
-                EditorOps::move_cursor(*this, std::min(*selection_anchor_, cursor_), false);
-            } else if (cursor_.col > 0) {
-                const std::string line = doc_.line_text(cursor_.line);
-                EditorOps::move_cursor(*this, {cursor_.line, utf8::prev_char(line, cursor_.col)}, extend_selection);
-            } else if (cursor_.line > 0) {
-                const std::size_t prev = cursor_.line - 1;
-                EditorOps::move_cursor(*this, {prev, doc_.line_length(prev)}, extend_selection);
-            }
-            return;
-        case Symbol::Right:
-            view_.preferred_vcol = -1;
-            if (!extend_selection && selection_anchor_ && *selection_anchor_ != cursor_) {
-                EditorOps::move_cursor(*this, std::max(*selection_anchor_, cursor_), false);
-            } else if (cursor_.col < doc_.line_length(cursor_.line)) {
-                const std::string line = doc_.line_text(cursor_.line);
-                const std::size_t step = std::max<std::size_t>(1, utf8::char_len(line, cursor_.col));
-                EditorOps::move_cursor(*this, {cursor_.line, cursor_.col + step}, extend_selection);
-            } else if (cursor_.line + 1 < doc_.line_count()) {
-                EditorOps::move_cursor(*this, {cursor_.line + 1, 0}, extend_selection);
-            }
-            return;
-        case Symbol::Up:        EditorOps::move_vertical(*this, -1, extend_selection); return;
-        case Symbol::Down:      EditorOps::move_vertical(*this, 1, extend_selection); return;
-        case Symbol::PageUp:    EditorOps::move_vertical(*this, -std::max(1, view_.rows - 1), extend_selection); return;
-        case Symbol::PageDown:  EditorOps::move_vertical(*this, std::max(1, view_.rows - 1), extend_selection); return;
-        case Symbol::WordLeft:  EditorOps::move_word(*this, false, extend_selection); return;
-        case Symbol::WordRight: EditorOps::move_word(*this, true, extend_selection); return;
+        case Symbol::Newline:           EditorOps::insert_at_cursor(*this, "\n"); return;
+        case Symbol::Left:              EditorOps::move_horizontal(*this, false, extend_selection); return;
+        case Symbol::Right:             EditorOps::move_horizontal(*this, true, extend_selection); return;
+        case Symbol::Up:                EditorOps::move_vertical(*this, -1, extend_selection); return;
+        case Symbol::Down:              EditorOps::move_vertical(*this, 1, extend_selection); return;
+        case Symbol::PageUp:            EditorOps::move_vertical(*this, -std::max(1, view_.rows - 1), extend_selection); return;
+        case Symbol::PageDown:          EditorOps::move_vertical(*this, std::max(1, view_.rows - 1), extend_selection); return;
+        case Symbol::WordLeft:          EditorOps::move_word(*this, false, extend_selection); return;
+        case Symbol::WordRight:         EditorOps::move_word(*this, true, extend_selection); return;
         case Symbol::Home:
             view_.preferred_vcol = -1;
             EditorOps::move_cursor(*this, {cursor_.line, 0}, extend_selection);
@@ -815,10 +182,10 @@ void Editor::apply_symbol(Symbol sym, char32_t ch, bool extend_selection) {
             EditorOps::move_cursor(*this, {last, doc_.line_length(last)}, extend_selection);
             return;
         }
-        case Symbol::Backspace: EditorOps::do_backspace(*this); return;
-        case Symbol::Delete:    EditorOps::do_delete(*this); return;
-        case Symbol::Undo:      EditorOps::do_undo(*this); return;
-        case Symbol::Redo:      EditorOps::do_redo(*this); return;
+        case Symbol::Backspace:         EditorOps::do_backspace(*this); return;
+        case Symbol::Delete:            EditorOps::do_delete(*this); return;
+        case Symbol::Undo:              EditorOps::do_undo(*this); return;
+        case Symbol::Redo:              EditorOps::do_redo(*this); return;
         case Symbol::SelectAll: {
             view_.preferred_vcol = -1;
             selection_anchor_ = Position{0, 0};
@@ -836,10 +203,8 @@ void Editor::apply_symbol(Symbol sym, char32_t ch, bool extend_selection) {
             status_message_ = "Copied";
             return;
         }
-        case Symbol::Save: EditorOps::do_save(*this); return;
-        case Symbol::ToggleLineNumbers:
-            view_.show_line_numbers = !view_.show_line_numbers;
-            return;
+        case Symbol::Save:              EditorOps::do_save(*this); return;
+        case Symbol::ToggleLineNumbers: view_.show_line_numbers = !view_.show_line_numbers; return;
         case Symbol::ToggleColorize:
             view_.colorize = !view_.colorize;
             status_message_ = view_.colorize ? "Colorization: on" : "Colorization: off";
@@ -848,9 +213,7 @@ void Editor::apply_symbol(Symbol sym, char32_t ch, bool extend_selection) {
             set_word_wrap(!view_.word_wrap);
             status_message_ = view_.word_wrap ? "Word wrap: on" : "Word wrap: off";
             return;
-        case Symbol::RestoreRecovery:
-            EditorOps::do_restore_recovery(*this);
-            return;
+        case Symbol::RestoreRecovery:   EditorOps::do_restore_recovery(*this); return;
         case Symbol::JumpMatchingDelim:
             view_.preferred_vcol = -1;
             if (auto match = find_matching_delim(doc_, cursor_, syntax_profile_)) {
@@ -872,18 +235,10 @@ void Editor::apply_macro(Macro macro) {
 
     switch (macro) {
         case Macro::EnterWithIndent: EditorOps::do_enter_indent(*this); return;
-        case Macro::Tab:
-            if (config_.spaces_for_tab) {
-                const int vcol = utf8::visual_column(doc_.line_text(cursor_.line), cursor_.col, view_.tab_width);
-                const int spaces = view_.tab_width - (vcol % view_.tab_width);
-                EditorOps::insert_at_cursor(*this, std::string(static_cast<std::size_t>(spaces), ' '));
-            } else {
-                EditorOps::insert_at_cursor(*this, "\t");
-            }
-            return;
-        case Macro::Unindent:       EditorOps::do_unindent(*this); return;
-        case Macro::ToggleComment:  EditorOps::do_toggle_comment(*this); return;
-        case Macro::DeleteWordBack: EditorOps::do_delete_word_back(*this); return;
+        case Macro::Tab:             EditorOps::do_tab(*this); return;
+        case Macro::Unindent:        EditorOps::do_unindent(*this); return;
+        case Macro::ToggleComment:   EditorOps::do_toggle_comment(*this); return;
+        case Macro::DeleteWordBack:  EditorOps::do_delete_word_back(*this); return;
         case Macro::Cut: {
             if (!selection_anchor_ || *selection_anchor_ == cursor_) {
                 status_message_ = "Nothing selected";
@@ -920,12 +275,8 @@ void Editor::apply_token(TokenOp op, TokenKind kind, char32_t ch) {
             prompt_.begin(kind);
             status_message_.clear();
             return;
-        case TokenOp::Char:
-            prompt_.push_char(ch);
-            return;
-        case TokenOp::Erase:
-            prompt_.erase_char();
-            return;
+        case TokenOp::Char:   prompt_.push_char(ch); return;
+        case TokenOp::Erase:  prompt_.erase_char(); return;
         case TokenOp::Cancel:
             prompt_.cancel();
             status_message_.clear();
@@ -1009,15 +360,9 @@ StepResult Editor::handle_event(const Event& ev) {
 CellGrid Editor::render(int cols, int rows) {
     set_viewport_size(cols, rows);
     adjust_viewport(
-        doc_,
-        cursor_,
-        cols,
-        rows,
-        view_.show_line_numbers,
-        view_.word_wrap,
-        view_.tab_width,
-        view_.scroll_row,
-        view_.scroll_col
+        doc_, cursor_, cols, rows,
+        view_.show_line_numbers, view_.word_wrap, view_.tab_width,
+        view_.scroll_row, view_.scroll_col
     );
 
     const std::string fname = filename_.string();
