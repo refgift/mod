@@ -31,6 +31,10 @@ POSIX TTY
 - **Local Certainty**: Value semantics, `std::expected` for fallible file I/O and terminal initialization, `std::span`/`std::string_view` borrows, RAII POSIX handles (`RawTerminal`, `UniqueFd`, `TempFileGuard`), zero raw `new`/`delete`, and zero external libraries.
 - **Paper-like data safety**: Refuses non-regular files (directories, FIFOs, devices), NUL-byte binary files, and size/memory limits; saves atomically via sibling temp file + `fchmod` + `fsync` + `rename` while following symlinks; writes crash-recovery files (`.<name>.mod.recovery`) on periodic autosave and `SIGTERM`/`SIGHUP` (restorable with `F6`); persists undo/redo across sessions in a `0700` per-user directory verified by content fingerprint.
 
+## What Fails
+- On Haiku OS the arrow keys are corrupt and select is disfunctional. 
+  It is an Error in Haiku terminal with non-ANSI to some extent.
+
 ## Build & Test
 
 Requires a C++23 compiler (GCC 14+ or Clang 18+) and GNU Make.
