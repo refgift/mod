@@ -28,13 +28,24 @@ void append_cup(std::string& out, int x, int y) {
 } // namespace
 
 std::string_view AnsiEncoder::enter_sequence() noexcept {
-    // Alt screen + bracketed paste + xterm modifyOtherKeys level 2 + clear + home
+    // Alt screen + bracketed paste + clear + home.
+    // xterm modifyOtherKeys (CSI > 4 ; 2 m) is omitted on Haiku: that terminal
+    // ignores '>' and applies the rest as SGR 4;2 (double underline), and it
+    // already emits xterm-style CSI 1;mod arrows without modifyOtherKeys.
+#if defined(__HAIKU__)
+    return "\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[H";
+#else
     return "\x1b[?1049h\x1b[?2004h\x1b[>4;2m\x1b[2J\x1b[H";
+#endif
 }
 
 std::string_view AnsiEncoder::exit_sequence() noexcept {
-    // Reset SGR + show cursor + disable modifyOtherKeys + disable bracketed paste + leave alt screen
+    // Reset SGR + show cursor + disable bracketed paste + leave alt screen
+#if defined(__HAIKU__)
+    return "\x1b[0m\x1b[?25h\x1b[?2004l\x1b[?1049l";
+#else
     return "\x1b[0m\x1b[?25h\x1b[>4m\x1b[?2004l\x1b[?1049l";
+#endif
 }
 
 std::string AnsiEncoder::diff(const CellGrid* prev, const CellGrid& next, const Palette& palette) {

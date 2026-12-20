@@ -32,8 +32,10 @@ POSIX TTY
 - **Paper-like data safety**: Refuses non-regular files (directories, FIFOs, devices), NUL-byte binary files, and size/memory limits; saves atomically via sibling temp file + `fchmod` + `fsync` + `rename` while following symlinks; writes crash-recovery files (`.<name>.mod.recovery`) on periodic autosave and `SIGTERM`/`SIGHUP` (restorable with `F6`); persists undo/redo across sessions in a `0700` per-user directory verified by content fingerprint.
 
 ## What Fails
-- On Haiku OS the arrow keys are corrupt and select is disfunctional. 
-  It is an Error in Haiku terminal with non-ANSI to some extent.
+- **Haiku Terminal** (mitigated in `mod`, residual limits are Terminal-side):
+  - `mod` maps BeOS raw arrow bytes (`0x1C`–`0x1F`) when built with `__HAIKU__`, accepts 8-bit C1 CSI/SS3, and skips xterm `modifyOtherKeys` setup (Haiku misreads `CSI > 4;2 m` as SGR double-underline).
+  - Standard Haiku CSI/SS3 arrows and `CSI 1;<mod>` Shift/Ctrl arrows decode correctly; Shift+arrows select when Terminal emits them.
+  - Still broken or local-only in Haiku Terminal itself: Ctrl+Shift+Up/Down scroll the view (never reach the PTY); Shift+PgUp/PgDn scroll history; no `modifyOtherKeys` / Kitty CSI-u, so some Ctrl+key chords that need those protocols will not appear.
 
 ## Build & Test
 

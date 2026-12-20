@@ -168,6 +168,19 @@ void AnsiDecoder::emit_single_byte(unsigned char b, Modifiers mods, std::vector<
         out.emplace_back(KeyEvent{KeyCode::Backspace, 0, mods});
         return;
     }
+#if defined(__HAIKU__)
+    // Haiku/BeOS InterfaceDefs: B_LEFT/RIGHT/UP/DOWN_ARROW are 0x1C..0x1F.
+    // Terminal usually rewrites these to CSI/SS3, but when raw_char does not
+    // match (or older Terminal builds), the bare control bytes reach the PTY.
+    // On Unix those same bytes mean Ctrl+] / Ctrl+_; on Haiku prefer arrows.
+    switch (b) {
+        case 0x1C: out.emplace_back(KeyEvent{KeyCode::Left, 0, mods}); return;
+        case 0x1D: out.emplace_back(KeyEvent{KeyCode::Right, 0, mods}); return;
+        case 0x1E: out.emplace_back(KeyEvent{KeyCode::Up, 0, mods}); return;
+        case 0x1F: out.emplace_back(KeyEvent{KeyCode::Down, 0, mods}); return;
+        default: break;
+    }
+#else
     if (b == 0x1D) {
         mods.ctrl = true;
         out.emplace_back(KeyEvent{KeyCode::Char, U']', mods});
@@ -178,6 +191,7 @@ void AnsiDecoder::emit_single_byte(unsigned char b, Modifiers mods, std::vector<
         out.emplace_back(KeyEvent{KeyCode::Char, U'/', mods});
         return;
     }
+#endif
     if (b >= 0x01 && b <= 0x1A) {
         mods.ctrl = true;
         out.emplace_back(KeyEvent{KeyCode::Char, static_cast<char32_t>('a' + (b - 1)), mods});
@@ -297,6 +311,16 @@ void AnsiDecoder::process_byte(unsigned char b, std::vector<Event>& out) {
         case State::Ground: {
             if (b == 0x1B) {
                 state_ = State::Esc;
+                return;
+            }
+            // 8-bit C1 controls (equivalent to ESC [ / ESC O).
+            if (b == 0x9B) {
+                csi_buf_.clear();
+                state_ = State::Csi;
+                return;
+            }
+            if (b == 0x8F) {
+                state_ = State::Ss3;
                 return;
             }
             if (b < 0x80) {

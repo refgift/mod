@@ -34,8 +34,10 @@ MOD_TEST(Ansi, decoder_csi_ss3_modifiers_and_modern_protocols) {
         "\x1b[27;5;47~"   // xterm modifyOtherKeys Ctrl+/
         "\x1b[47;5u"      // Kitty CSI-u Ctrl+/
         "\x1b[3~"         // Delete
+        "\x9B" "1;2A"     // 8-bit C1 CSI Shift+Up
+        "\x8F" "D"        // 8-bit C1 SS3 Left
     );
-    EXPECT_EQ(evs.size(), 8u);
+    EXPECT_EQ(evs.size(), 10u);
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[0]), (mod::KeyEvent{mod::KeyCode::Up, 0, {}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[1]), (mod::KeyEvent{mod::KeyCode::Left, 0, {.ctrl = true}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[2]), (mod::KeyEvent{mod::KeyCode::Right, 0, {.shift = true}}));
@@ -44,6 +46,32 @@ MOD_TEST(Ansi, decoder_csi_ss3_modifiers_and_modern_protocols) {
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[5]), (mod::KeyEvent{mod::KeyCode::Char, U'/', {.ctrl = true}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[6]), (mod::KeyEvent{mod::KeyCode::Char, U'/', {.ctrl = true}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[7]), (mod::KeyEvent{mod::KeyCode::Delete, 0, {}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[8]), (mod::KeyEvent{mod::KeyCode::Up, 0, {.shift = true}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[9]), (mod::KeyEvent{mod::KeyCode::Left, 0, {}}));
+}
+
+MOD_TEST(Ansi, decoder_haiku_style_modified_arrows_and_home_end) {
+    // Sequences Haiku Terminal emits today (TermViewStates.cpp).
+    mod::AnsiDecoder dec;
+    auto evs = dec.feed(
+        "\x1b[A"          // Up
+        "\x1bOA"          // Up (application cursor / DECCKM)
+        "\x1b[1;2D"       // Shift+Left (selection)
+        "\x1b[1;5C"       // Ctrl+Right
+        "\x1b[1;2H"       // Shift+Home
+        "\x1b[1;2F"       // Shift+End
+        "\x1bOH"          // Home SS3
+        "\x1bOF"          // End SS3
+    );
+    EXPECT_EQ(evs.size(), 8u);
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[0]), (mod::KeyEvent{mod::KeyCode::Up, 0, {}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[1]), (mod::KeyEvent{mod::KeyCode::Up, 0, {}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[2]), (mod::KeyEvent{mod::KeyCode::Left, 0, {.shift = true}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[3]), (mod::KeyEvent{mod::KeyCode::Right, 0, {.ctrl = true}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[4]), (mod::KeyEvent{mod::KeyCode::Home, 0, {.shift = true}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[5]), (mod::KeyEvent{mod::KeyCode::End, 0, {.shift = true}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[6]), (mod::KeyEvent{mod::KeyCode::Home, 0, {}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[7]), (mod::KeyEvent{mod::KeyCode::End, 0, {}}));
 }
 
 MOD_TEST(Ansi, decoder_split_chunks_and_bare_escape) {
