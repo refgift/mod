@@ -171,23 +171,29 @@ MOD_TEST(Model, document_safety_guards) {
 MOD_TEST(Model, undo_log_grouping_and_cap) {
     const std::size_t cap = (sizeof(mod::EditOp) + 16) * 4;
     mod::UndoLog log(cap);
-    log.record(mod::EditOp{true, {0, 0}, "alpha", {0, 0}, {0, 5}, 1});
-    log.record(mod::EditOp{true, {0, 5}, "beta", {0, 5}, {0, 9}, 2});
+    log.record(mod::EditOp{mod::EditKind::Insert, {0, 0}, "alpha", {0, 0}, {0, 5}, 1});
+    log.record(mod::EditOp{mod::EditKind::Insert, {0, 5}, "beta", {0, 5}, {0, 9}, 2});
     EXPECT_EQ(log.undo_count(), 2u);
 
     auto op = log.pop_undo();
     EXPECT_TRUE(op.has_value());
     EXPECT_EQ(op->text, std::string("beta"));
+    EXPECT_EQ(op->kind, mod::EditKind::Insert);
+    EXPECT_EQ(op->text_end(), (mod::Position{0, 9}));
+    {
+        mod::EditOp del{mod::EditKind::Delete, {1, 2}, "ab\nc", {}, {}, 0};
+        EXPECT_EQ(del.text_end(), (mod::Position{2, 1}));
+    }
     log.push_redo(*op);
     EXPECT_EQ(log.redo_count(), 1u);
 
     // Recording a new edit invalidates redo
-    log.record(mod::EditOp{true, {0, 5}, "gamma", {0, 5}, {0, 10}, 3});
+    log.record(mod::EditOp{mod::EditKind::Insert, {0, 5}, "gamma", {0, 5}, {0, 10}, 3});
     EXPECT_EQ(log.redo_count(), 0u);
 
     // Exceed cap: oldest entries evicted while keeping latest
     for (int i = 0; i < 20; ++i) {
-        log.record(mod::EditOp{true, {0, 0}, "0123456789abcdef", {0, 0}, {0, 16}, static_cast<std::uint64_t>(i + 10)});
+        log.record(mod::EditOp{mod::EditKind::Insert, {0, 0}, "0123456789abcdef", {0, 0}, {0, 16}, static_cast<std::uint64_t>(i + 10)});
     }
     EXPECT_TRUE(log.total_bytes() <= cap);
     EXPECT_TRUE(log.undo_count() >= 1u);

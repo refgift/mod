@@ -14,7 +14,7 @@ std::uint64_t EditorOps::next_gid(Editor& ed) noexcept {
 void EditorOps::record_insert(
     Editor& ed, Position pos, std::string text, Position before, Position after, std::uint64_t gid
 ) {
-    ed.undo_.record(EditOp{true, pos, std::move(text), before, after, gid});
+    ed.undo_.record(EditOp{EditKind::Insert, pos, std::move(text), before, after, gid});
     ed.modified_ = true;
     ++ed.edits_since_autosave_;
 }
@@ -22,7 +22,7 @@ void EditorOps::record_insert(
 void EditorOps::record_delete(
     Editor& ed, Position pos, std::string text, Position before, Position after, std::uint64_t gid
 ) {
-    ed.undo_.record(EditOp{false, pos, std::move(text), before, after, gid});
+    ed.undo_.record(EditOp{EditKind::Delete, pos, std::move(text), before, after, gid});
     ed.modified_ = true;
     ++ed.edits_since_autosave_;
 }
@@ -133,7 +133,7 @@ void EditorOps::do_undo(Editor& ed) {
     }
     const std::uint64_t gid = first->group_id;
     auto apply_inverse = [&](EditOp op) {
-        if (op.is_insert) {
+        if (op.kind == EditKind::Insert) {
             (void)ed.doc_.erase_range(op.pos, op.cursor_after);
         } else {
             (void)ed.doc_.insert_text(op.pos, op.text);
@@ -163,24 +163,15 @@ void EditorOps::do_redo(Editor& ed) {
     }
     const std::uint64_t gid = first->group_id;
     auto reapply = [&](EditOp op) {
-        if (op.is_insert) {
+        if (op.kind == EditKind::Insert) {
             op.cursor_after = ed.doc_.insert_text(op.pos, op.text);
         } else {
-            Position end = op.pos;
-            for (const char c : op.text) {
-                if (c == '\n') {
-                    ++end.line;
-                    end.col = 0;
-                } else {
-                    ++end.col;
-                }
-            }
-            (void)ed.doc_.erase_range(op.pos, end);
+            (void)ed.doc_.erase_range(op.pos, op.text_end());
         }
         ed.nesting_cache_.invalidate_from(op.pos.line);
         ed.cursor_ = ed.doc_.clamp(op.cursor_after);
         ed.cursor_.col = utf8::snap_to_boundary(ed.doc_.line_text(ed.cursor_.line), ed.cursor_.col);
-        ed.undo_.push_undo_without_clearing_redo(std::move(op));
+        ed.undo_.repush_undo(std::move(op));
     };
     reapply(std::move(*first));
     while (gid != 0 && ed.undo_.peek_redo_group() == gid) {

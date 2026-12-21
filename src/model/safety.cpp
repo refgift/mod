@@ -147,7 +147,7 @@ bool read_u64(std::string_view buf, std::size_t& off, std::uint64_t& v) noexcept
 }
 
 void serialize_op(std::string& out, const EditOp& op) {
-    append_u8(out, op.is_insert ? 1u : 0u);
+    append_u8(out, op.kind == EditKind::Insert ? 1u : 0u);
     append_u64(out, op.pos.line);
     append_u64(out, op.pos.col);
     append_u64(out, op.cursor_before.line);
@@ -173,7 +173,7 @@ bool deserialize_op(std::string_view buf, std::size_t& off, EditOp& op) {
     if (len > kMaxOpTextBytes || off + len > buf.size()) {
         return false;
     }
-    op.is_insert = (ins != 0);
+    op.kind = (ins != 0) ? EditKind::Insert : EditKind::Delete;
     op.pos = {static_cast<std::size_t>(pl), static_cast<std::size_t>(pc)};
     op.cursor_before = {static_cast<std::size_t>(bl), static_cast<std::size_t>(bc)};
     op.cursor_after = {static_cast<std::size_t>(al), static_cast<std::size_t>(ac)};

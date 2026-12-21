@@ -35,7 +35,7 @@ std::size_t compute_total_bytes(const mod::UndoLog& log) noexcept {
 
 mod::EditOp make_random_op(mod::fuzz::Rng& rng, std::uint64_t gid) {
     return mod::EditOp{
-        .is_insert = rng.chance(1, 2),
+        .kind = rng.chance(1, 2) ? mod::EditKind::Insert : mod::EditKind::Delete,
         .pos = {rng.range(0, 50), rng.range(0, 100)},
         .text = rng.utf8_text(32, true),
         .cursor_before = {rng.range(0, 50), rng.range(0, 100)},
@@ -49,7 +49,7 @@ bool ops_equal(const std::deque<mod::EditOp>& a, const std::deque<mod::EditOp>& 
         return false;
     }
     for (std::size_t i = 0; i < a.size(); ++i) {
-        if (a[i].is_insert != b[i].is_insert ||
+        if (a[i].kind != b[i].kind ||
             a[i].pos != b[i].pos ||
             a[i].text != b[i].text ||
             a[i].cursor_before != b[i].cursor_before ||
@@ -222,7 +222,7 @@ MOD_FUZZ(undo_safety, "UndoLog byte accounting and MODU binary persistence/corru
             }
         } else if (op < 78) {
             if (auto popped = log.pop_redo()) {
-                log.push_undo_without_clearing_redo(std::move(*popped));
+                log.repush_undo(std::move(*popped));
             }
         } else if (op < 90) {
             std::deque<mod::EditOp> u, r;
