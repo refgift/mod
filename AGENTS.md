@@ -1,6 +1,55 @@
 # AGENTS.md — working in `mod`
 
-Zero-dependency **C++23** terminal text editor. Strict Smalltalk-80 **MVC**, pure ANSI/xterm (no ncurses), Principle of Local Certainty (value semantics, RAII, `std::expected` for fallible I/O, no raw `new`/`delete`, no third-party libs).
+Zero-dependency **C++23** terminal text editor. Strict Smalltalk-80 **MVC**, pure ANSI/xterm (no ncurses), **Principle of Local Certainty**.
+
+## Principle of Local Certainty (C++ in this repo)
+
+**Definition:** At every point in the program, the next state of a value, resource, or layer is determined by what you can see *here* — types, ownership, and returns — not by distant globals, hidden aliasing, thrown control flow, or a library’s opaque side effects.
+
+This is the C++ discipline `mod` is written under. Prefer it over cleverness, frameworks, and “fix it in the debugger later.”
+
+### 1. Values you can hold
+
+- Prefer **value types** and **move** over shared mutable ownership. `Document`, `CellGrid`, `Event`, `EditOp`, `Config` are data you pass and own.
+- **Borrow without stealing:** `std::string_view` / `std::span` for read-only views; the callee must not outlive the owner. No storing views in long-lived members unless the lifetime is obvious and local.
+- **No raw `new` / `delete`.** Containers and RAII own memory. Heap is an implementation detail of `std::vector` / `std::string`, not application policy.
+
+### 2. Resources that cannot leak
+
+- POSIX handles live in **RAII guards** (`RawTerminal`, `UniqueFd`, `TempFileGuard`). Constructors acquire; destructors release; move transfers; copy is deleted or meaningless.
+- **Failure is data:** fallible I/O and init return `std::expected<T, E>` (or `bool`/`optional` where enough). Callers branch on the value. **Do not** use exceptions for ordinary file/terminal failure (tests may throw only as assertion failures).
+- Side effects that must not partially commit (saves, recovery) use **atomic patterns**: temp file → `fsync` → `rename`, secure dirs `0700`, explicit cleanup on success paths.
+
+### 3. Effects you can name
+
+- **Pure cores, impure edges.** `AnsiDecoder` / `AnsiEncoder` / `view::render` have no TTY, no filesystem, no clocks. `RawTerminal` and `Document::{_*` / `safety::*` are the edges. If a function needs the world, its name and type should say so.
+- **MVC boundaries are contracts:** Model mutates text+undo; View only reads `const Document&` + `ViewState` into a `CellGrid`; Controller alone sequences events. Do not reach “up” or “sideways” for convenience.
+- **One writer for a resource.** The event loop in `main` owns the terminal write path; the editor returns `StepResult` (e.g. OSC 52 payload) instead of writing the TTY itself.
+
+### 4. Types that refuse ambiguity
+
+- Mark results `[[nodiscard]]` when ignoring them is a bug. Use `noexcept` on observers and moves that truly cannot fail.
+- Prefer **sum types** for alternatives: `std::variant` events/actions, `std::optional` absence, `std::expected` success/error — over sentinel `-1` / empty string / out-params.
+- **Explicit source lists** in the Makefile mirror explicit dependencies: nothing is linked “by accident.”
+
+### 5. Proof over folklore
+
+- Behavior that must stay true gets a **test** (`MOD_TEST`) or a **seed-reproducible fuzzer** (`MOD_FUZZ`). Prefer differential oracles (gap buffer vs `std::string`) over hand-wavy checks.
+- Standards first (ECMA-48), then documented private extensions (xterm/Kitty), then **labeled** compatibility shims (Haiku). Do not silently invent protocols.
+- After non-trivial edits: `gmake test`; memory-sensitive paths also `gmake sanitize` / targeted `gmake fuzz`.
+
+### What this rejects
+
+| Avoid | Prefer |
+|--------|--------|
+| Raw owning pointers, dual ownership | Values, `unique` RAII, containers |
+| Exceptions for expected I/O failure | `std::expected` / explicit status |
+| God objects / callbacks into the TTY from deep helpers | Pure functions + thin edge |
+| Hidden global editor/terminal state | Parameters and return values |
+| Third-party TUI stacks | Direct ECMA-48 + small private modes |
+| “We’ll fix the lifetime later” | Borrow rules visible at the call site |
+
+**In one line:** write C++ so a reader can be *certain* what a function owns, what it may fail as, and what it cannot touch — locally, without a tour of the whole program.
 
 ## Commands
 
