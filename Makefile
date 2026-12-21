@@ -42,6 +42,7 @@ TEST_SRCS := \
 	tests/test_mvc.cpp
 
 FUZZ_SRCS := \
+	tests/fuzz/fuzz_harness.cpp \
 	tests/fuzz/fuzz_main.cpp \
 	tests/fuzz/fuzz_model.cpp \
 	tests/fuzz/fuzz_ansi.cpp \

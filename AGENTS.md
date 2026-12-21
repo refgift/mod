@@ -1,6 +1,6 @@
 # AGENTS.md — working in `mod`
 
-Zero-dependency **C++23** terminal text editor. Strict Smalltalk-80 **MVC**, pure ANSI/xterm (no ncurses), **Principle of Local Certainty**.
+Zero-dependency **C++23** terminal text editor. Strict Smalltalk-80 **MVC**, pure ANSI/xterm (no ncurses). Guiding ideas: **Local Certainty** (C++), **Document Primacy** (editing), change order functional → formal → cosmetic → regress.
 
 ## Principle of Local Certainty (C++ in this repo)
 
@@ -50,6 +50,65 @@ This is the C++ discipline `mod` is written under. Prefer it over cleverness, fr
 | “We’ll fix the lifetime later” | Borrow rules visible at the call site |
 
 **In one line:** write C++ so a reader can be *certain* what a function owns, what it may fail as, and what it cannot touch — locally, without a tour of the whole program.
+
+### Change priority (highest first)
+
+When deciding what to do or how far to polish a change:
+
+1. **Functional** — correct behavior for real users and platforms (keys work, save is atomic, selection extends, Haiku/Kconsole paths decode). Broken UX beats elegant code every time.
+2. **Formal** — Local Certainty, MVC boundaries, ECMA-48 layering, `std::expected`/RAII, explicit types. Structure that keeps the next change safe.
+3. **Cosmetic** — naming nits, comment wordsmithing, drive-by renames, formatting-only diffs. Do only when they do not obscure (1) or (2).
+4. **Regress** — last. Avoid churn that reopens settled behavior, “cleanups” that drop platform shims, or refactors without tests. Prefer additive fixes and seed-reproducible coverage over ripping out compatibility.
+
+**Rule of thumb:** ship the functional fix with enough formality to stay certain; cosmetics and broad refactors wait. Never regress a passing platform path for style.
+
+## Principle of Document Primacy (text editing in this repo)
+
+**Definition:** The **document** is the only durable meaning of the user’s text. Everything else — caret, selection, screen, colors, prompts, key bytes — is either a **coordinate into** that document, a **named operation on** it, or a **pure projection of** it. Editing stays understandable when those three stay separate.
+
+This is Local Certainty applied to an editor (and why vi’s modes and plain `hjkl` mattered historically: stable meaning without depending on the terminal’s arrow dialect).
+
+### 1. The buffer is the text
+
+- `Document` (per-line `GapBuffer`) holds the bytes. Load/save/recovery/fingerprint talk to **that**, not to the `CellGrid`.
+- There is no second “display string” that edits must keep in sync. If the screen disagrees with the document, the screen is wrong.
+- Binary/NUL/non-regular inputs are refused at the model edge so the buffer stays a **text** value.
+
+### 2. Positions are coordinates, not glyphs
+
+- `Position {line, col}` uses **UTF-8 byte offsets** within a line. Motion and edit APIs clamp through `Document::clamp`.
+- Display columns, sticky `preferred_vcol`, wide glyphs, and soft wrap live in the **view** path. Do not store screen (x,y) as the source of truth for “where the user is.”
+- Selection is an interval: cursor + optional anchor. Extending motion updates the interval; the document is unchanged until a mutating Symbol/Macro runs.
+
+### 3. Interaction is a language of named edits
+
+- Key bytes are decoded to `Event`, then mapped to **Symbol** (atomic), **Macro** (composed), or **Token** (modal prompt) — never applied as raw CSI soup to the buffer.
+- Every mutating edit that the user can reverse is recorded on `UndoLog` (`EditOp` + `group_id` for multi-step macros like replace-all or indent). Undo/redo replay the log; they do not “guess” from the screen.
+- Prompts (search/goto/replace) are Token sessions: temporary UI state until `Done` commits a named effect (or `Cancel` discards it).
+
+### 4. The screen is a report
+
+- `view::render(doc, ViewState) → CellGrid` is pure. Nesting color, line numbers, status, and wrap are **annotations**, not model fields.
+- `AnsiEncoder::diff` only publishes the report. Terminal quirks (Haiku SS3, missing modifiers) are handled in **decode**, so the edit language stays stable even when the wire format is not.
+- Prefer portable meaning where it helps (plain characters, named Symbols). Arrow/CSI paths are adapters into that language — the same lesson as vi’s normal mode, without requiring modes unless we add them deliberately.
+
+### 5. Durability is part of editing
+
+- A successful edit is not fully “done” until the user can recover it: atomic save, crash recovery beside the file, optional persistent undo keyed by content fingerprint.
+- Autosave and signal paths write recovery without inventing a parallel document type — same `Document`, same bytes.
+
+### What this rejects
+
+| Avoid | Prefer |
+|--------|--------|
+| Editing by mutating screen cells | Mutate `Document`, re-render |
+| Caret as display (row,col) only | Byte `Position` + view projection |
+| Ad-hoc string patches with no undo | `EditOp` / grouped undo |
+| Key handler that both parses CSI and splices text | Decode → map → `apply_symbol` / Macro |
+| Color/syntax as buffer metadata | View/nesting cache over `const Document&` |
+| “It looked right in the terminal” as proof | Headless events + document assertions |
+
+**In one line:** the document is the text; keys name reversible operations on positions; the screen only reports the result.
 
 ## Commands
 
