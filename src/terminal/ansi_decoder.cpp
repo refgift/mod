@@ -203,6 +203,19 @@ void AnsiDecoder::emit_single_byte(unsigned char b, Modifiers mods, std::vector<
 }
 
 void AnsiDecoder::dispatch_ss3(unsigned char final_byte, std::vector<Event>& out) {
+    // Legacy Haiku / some xterm modes encode modifiers as ESC O <mod> <final>
+    // (e.g. ESC O 2 B = Shift+Down). Current Haiku uses CSI 1;<mod> for the same.
+    int mod_param = 0;
+    if (!ss3_param_.empty()) {
+        const std::vector<int> params = parse_csi_params(ss3_param_);
+        if (params.size() >= 2) {
+            mod_param = params[1];
+        } else if (!params.empty()) {
+            mod_param = params[0];
+        }
+    }
+    const Modifiers mods = decode_xterm_mods(mod_param);
+
     KeyCode code = KeyCode::Char;
     switch (final_byte) {
         case 'A': code = KeyCode::Up; break;
@@ -217,7 +230,7 @@ void AnsiDecoder::dispatch_ss3(unsigned char final_byte, std::vector<Event>& out
         case 'S': code = KeyCode::F4; break;
         default: return;
     }
-    out.emplace_back(KeyEvent{code, 0, {}});
+    out.emplace_back(KeyEvent{code, 0, mods});
 }
 
 void AnsiDecoder::dispatch_csi(unsigned char final_byte, std::vector<Event>& out) {
@@ -320,6 +333,7 @@ void AnsiDecoder::process_byte(unsigned char b, std::vector<Event>& out) {
                 return;
             }
             if (b == 0x8F) {
+                ss3_param_.clear();
                 state_ = State::Ss3;
                 return;
             }
@@ -373,6 +387,7 @@ void AnsiDecoder::process_byte(unsigned char b, std::vector<Event>& out) {
                 return;
             }
             if (b == 'O') {
+                ss3_param_.clear();
                 state_ = State::Ss3;
                 return;
             }
@@ -404,7 +419,13 @@ void AnsiDecoder::process_byte(unsigned char b, std::vector<Event>& out) {
         }
 
         case State::Ss3: {
+            // Parameter bytes: Haiku 2024–2026 sent ESC O 2 B (Shift+Down), not CSI.
+            if ((b >= 0x30 && b <= 0x3F) && ss3_param_.size() < 16) {
+                ss3_param_.push_back(static_cast<char>(b));
+                return;
+            }
             dispatch_ss3(b, out);
+            ss3_param_.clear();
             state_ = State::Ground;
             return;
         }

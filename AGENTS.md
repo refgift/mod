@@ -149,7 +149,7 @@ After non-trivial changes: `gmake test` at minimum; touch memory/UB-sensitive pa
 
 ## Known platform notes
 
-- **Haiku** (`#if defined(__HAIKU__)`): decoder maps BeOS arrow bytes `0x1C`–`0x1F` to Left/Right/Up/Down (on other OSes `0x1D`/`0x1F` remain Ctrl+]/Ctrl+/); encoder skips `CSI > 4;2 m` modifyOtherKeys (Haiku treats it as SGR). C1 CSI/`0x9B` and SS3/`0x8F` are accepted on all platforms. Residual Terminal limits (Ctrl+Shift+Up/Down scrollback, no CSI-u) are documented under README “What Fails”.
+- **Haiku**: legacy modified arrows are `ESC O <mod><final>` (e.g. `ESC O 2 B` = Shift+Down) — SS3 must accumulate parameter digits or the final letter is inserted as text. Modern Haiku uses `CSI 1;<mod>`. On `__HAIKU__`, BeOS arrow bytes `0x1C`–`0x1F` map to arrows (elsewhere `0x1D`/`0x1F` stay Ctrl+]/Ctrl+/); encoder skips `modifyOtherKeys`. See README “What Fails”.
 - Sanitizers need a toolchain that supports `-fsanitize=address,undefined`
 
 ## Version

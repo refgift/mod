@@ -33,9 +33,9 @@ POSIX TTY
 
 ## What Fails
 - **Haiku Terminal** (mitigated in `mod`, residual limits are Terminal-side):
-  - `mod` maps BeOS raw arrow bytes (`0x1C`–`0x1F`) when built with `__HAIKU__`, accepts 8-bit C1 CSI/SS3, and skips xterm `modifyOtherKeys` setup (Haiku misreads `CSI > 4;2 m` as SGR double-underline).
-  - Standard Haiku CSI/SS3 arrows and `CSI 1;<mod>` Shift/Ctrl arrows decode correctly; Shift+arrows select when Terminal emits them.
-  - Still broken or local-only in Haiku Terminal itself: Ctrl+Shift+Up/Down scroll the view (never reach the PTY); Shift+PgUp/PgDn scroll history; no `modifyOtherKeys` / Kitty CSI-u, so some Ctrl+key chords that need those protocols will not appear.
+  - **Root cause of Shift+arrows printing `A`/`B`/`C`/`D`:** Haiku 2024–mid-2026 sent modified arrows as legacy SS3 with an embedded modifier digit (`ESC O 2 B` = Shift+Down). A plain SS3 parser treated `2` as the final and inserted the trailing letter. `mod` now accepts `ESC O <mod> <final>` as well as modern `CSI 1;<mod> <final>`.
+  - Also: BeOS raw arrow bytes (`0x1C`–`0x1F`) when built with `__HAIKU__`; 8-bit C1 CSI/SS3; skip xterm `modifyOtherKeys` setup (Haiku misreads `CSI > 4;2 m` as SGR double-underline).
+  - Still Terminal-local: Ctrl+Shift+Up/Down scroll the view (never reach the PTY); Shift+PgUp/PgDn scroll history; no `modifyOtherKeys` / Kitty CSI-u for some Ctrl chords.
 
 ## Build & Test
 

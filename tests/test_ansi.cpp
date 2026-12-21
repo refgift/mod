@@ -51,19 +51,25 @@ MOD_TEST(Ansi, decoder_csi_ss3_modifiers_and_modern_protocols) {
 }
 
 MOD_TEST(Ansi, decoder_haiku_style_modified_arrows_and_home_end) {
-    // Sequences Haiku Terminal emits today (TermViewStates.cpp).
+    // Current Haiku CSI form + legacy Haiku SS3-with-mod-digit form (ESC O 2 B).
+    // The legacy form previously left the final letter as a bare insert (Shift+Down → 'B').
     mod::AnsiDecoder dec;
     auto evs = dec.feed(
         "\x1b[A"          // Up
         "\x1bOA"          // Up (application cursor / DECCKM)
-        "\x1b[1;2D"       // Shift+Left (selection)
+        "\x1b[1;2D"       // Shift+Left (selection, modern CSI)
         "\x1b[1;5C"       // Ctrl+Right
         "\x1b[1;2H"       // Shift+Home
         "\x1b[1;2F"       // Shift+End
         "\x1bOH"          // Home SS3
         "\x1bOF"          // End SS3
+        "\x1bO2B"         // Legacy Haiku Shift+Down (must NOT insert 'B')
+        "\x1bO2A"         // Legacy Haiku Shift+Up
+        "\x1bO5D"         // Legacy Haiku Ctrl+Left
+        "\x1bO2C"         // Legacy Haiku Shift+Right
+        "\x1b[1;2B"       // Modern CSI Shift+Down
     );
-    EXPECT_EQ(evs.size(), 8u);
+    EXPECT_EQ(evs.size(), 13u);
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[0]), (mod::KeyEvent{mod::KeyCode::Up, 0, {}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[1]), (mod::KeyEvent{mod::KeyCode::Up, 0, {}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[2]), (mod::KeyEvent{mod::KeyCode::Left, 0, {.shift = true}}));
@@ -72,6 +78,11 @@ MOD_TEST(Ansi, decoder_haiku_style_modified_arrows_and_home_end) {
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[5]), (mod::KeyEvent{mod::KeyCode::End, 0, {.shift = true}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[6]), (mod::KeyEvent{mod::KeyCode::Home, 0, {}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[7]), (mod::KeyEvent{mod::KeyCode::End, 0, {}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[8]), (mod::KeyEvent{mod::KeyCode::Down, 0, {.shift = true}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[9]), (mod::KeyEvent{mod::KeyCode::Up, 0, {.shift = true}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[10]), (mod::KeyEvent{mod::KeyCode::Left, 0, {.ctrl = true}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[11]), (mod::KeyEvent{mod::KeyCode::Right, 0, {.shift = true}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[12]), (mod::KeyEvent{mod::KeyCode::Down, 0, {.shift = true}}));
 }
 
 MOD_TEST(Ansi, decoder_split_chunks_and_bare_escape) {

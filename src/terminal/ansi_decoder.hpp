@@ -43,6 +43,8 @@ private:
 
     State state_ = State::Ground;
     std::string csi_buf_;
+    // Optional params after SS3 (Haiku/legacy: ESC O 2 B = Shift+Down)
+    std::string ss3_param_;
 
     // Partial UTF-8 sequence accumulation
     std::string utf8_buf_;
