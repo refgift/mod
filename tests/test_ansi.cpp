@@ -50,6 +50,21 @@ MOD_TEST(Ansi, decoder_csi_ss3_modifiers_and_modern_protocols) {
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[9]), (mod::KeyEvent{mod::KeyCode::Left, 0, {}}));
 }
 
+MOD_TEST(Ansi, decoder_ecma48_csi_params_and_intermediates) {
+    mod::AnsiDecoder dec;
+    // ECMA-48 CUU with Pn (count ignored for key input); intermediate bytes ignored for keys
+    auto evs = dec.feed(
+        "\x1b[5A"           // CSI Pn A  (CUU)
+        "\x1b[1;2A"         // xterm private mod on CSI (Shift+Up)
+        "\x1b[  q"          // CSI SP q (DECSCUSR-ish) — intermediates, ignored final for keys
+        "\x1b[A"            // plain Up after cancel path
+    );
+    EXPECT_EQ(evs.size(), 3u);
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[0]), (mod::KeyEvent{mod::KeyCode::Up, 0, {}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[1]), (mod::KeyEvent{mod::KeyCode::Up, 0, {.shift = true}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[2]), (mod::KeyEvent{mod::KeyCode::Up, 0, {}}));
+}
+
 MOD_TEST(Ansi, decoder_haiku_style_modified_arrows_and_home_end) {
     // Current Haiku CSI form + legacy Haiku SS3-with-mod-digit form (ESC O 2 B).
     // The legacy form previously left the final letter as a bare insert (Shift+Down → 'B').

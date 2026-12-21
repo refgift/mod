@@ -149,7 +149,7 @@ After non-trivial changes: `gmake test` at minimum; touch memory/UB-sensitive pa
 
 ## Known platform notes
 
-- **Haiku**: legacy modified arrows are `ESC O <mod><final>` (e.g. `ESC O 2 B` = Shift+Down) — SS3 must accumulate parameter digits or the final letter is inserted as text. Modern Haiku uses `CSI 1;<mod>`. On `__HAIKU__`, BeOS arrow bytes `0x1C`–`0x1F` map to arrows (elsewhere `0x1D`/`0x1F` stay Ctrl+]/Ctrl+/); encoder skips `modifyOtherKeys`. See README “What Fails”.
+- **Terminal I/O**: `AnsiDecoder` follows ECMA-48 CSI (`P* I* F`) and SS2/SS3; modifiers are xterm private (`CSI 1;<mod> F`). Haiku legacy `ESC O <mod>F` is compatibility only. Prefer **Kconsole** on Haiku over stock Terminal. On `__HAIKU__`, BeOS `0x1C`–`0x1F` map to arrows; encoder skips `modifyOtherKeys`. See README “Terminal standards” / “What Fails”.
 - Sanitizers need a toolchain that supports `-fsanitize=address,undefined`
 
 ## Version

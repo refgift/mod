@@ -14,12 +14,18 @@ mod \- minimal C++23 ANSI terminal text editor
 [\fB\-v\fR | \fB\-\-version\fR]
 .SH DESCRIPTION
 .B mod
-is a zero-dependency C++23 terminal text editor built directly on standardized
-ANSI / ECMA\-48 and modern xterm terminal protocols (alternate screen,
-synchronized output, bracketed paste, OSC 52 clipboard, xterm
+is a zero-dependency C++23 terminal text editor built directly on
+.B ECMA\-48 / ISO 6429
+control sequences (CSI, SS2/SS3, 7\-bit and 8\-bit C1) plus documented private
+extensions: DEC application cursor keys, xterm modified\-key CSI
+.RI ( CSI\ 1;<mod>\ A ),
+alternate screen, synchronized output, bracketed paste, OSC 52 clipboard, xterm
 .BR modifyOtherKeys ,
 and Kitty CSI\-u) without
 .BR ncurses .
+On Haiku OS, prefer
+.B Kconsole
+over the stock Terminal application for more standard key encoding.
 .PP
 Open directly at a compiler diagnostic location with
 .B mod +142 file.cpp

@@ -28,10 +28,10 @@ void append_cup(std::string& out, int x, int y) {
 } // namespace
 
 std::string_view AnsiEncoder::enter_sequence() noexcept {
-    // Alt screen + bracketed paste + clear + home.
-    // xterm modifyOtherKeys (CSI > 4 ; 2 m) is omitted on Haiku: that terminal
-    // ignores '>' and applies the rest as SGR 4;2 (double underline), and it
-    // already emits xterm-style CSI 1;mod arrows without modifyOtherKeys.
+    // Private DEC/xterm modes on CSI ? … (ECMA-48 private parameter prefix).
+    // ?1049 alt screen, ?2004 bracketed paste; ED/CUP are ECMA-48.
+    // modifyOtherKeys (CSI > 4;2 m) is xterm-only — omitted on Haiku, which
+    // misparses '>' and applies SGR 4;2 (double underline).
 #if defined(__HAIKU__)
     return "\x1b[?1049h\x1b[?2004h\x1b[2J\x1b[H";
 #else

@@ -31,11 +31,25 @@ POSIX TTY
 - **Local Certainty**: Value semantics, `std::expected` for fallible file I/O and terminal initialization, `std::span`/`std::string_view` borrows, RAII POSIX handles (`RawTerminal`, `UniqueFd`, `TempFileGuard`), zero raw `new`/`delete`, and zero external libraries.
 - **Paper-like data safety**: Refuses non-regular files (directories, FIFOs, devices), NUL-byte binary files, and size/memory limits; saves atomically via sibling temp file + `fchmod` + `fsync` + `rename` while following symlinks; writes crash-recovery files (`.<name>.mod.recovery`) on periodic autosave and `SIGTERM`/`SIGHUP` (restorable with `F6`); persists undo/redo across sessions in a `0700` per-user directory verified by content fingerprint.
 
+## Terminal standards
+
+Input and output follow **ECMA-48 / ISO 6429** first, then documented private extensions:
+
+| Layer | Sequences |
+|---|---|
+| ECMA-48 | CSI (`ESC [` / `0x9B`) with `P* I* F` byte classes; SS2/SS3 (`ESC N`/`O`, `0x8E`/`0x8F`); cursor finals CUU/CUD/CUF/CUB (`A`–`D`) |
+| DEC VT | Application cursor keys `SS3 A/B/C/D`; private modes via CSI `?` |
+| xterm | Modified keys `CSI 1;<mod> A` (not in ECMA-48); `modifyOtherKeys`; OSC 52 |
+| Kitty | CSI-u `CSI <cp>;<mod> u` |
+| Compat | Haiku legacy `ESC O <mod> A` (non-standard SS3-with-digits) |
+
+Keyboard **modifiers are not part of ECMA-48**; they are private terminal practice. Prefer terminals that emit the xterm CSI form.
+
 ## What Fails
-- **Haiku Terminal** (mitigated in `mod`, residual limits are Terminal-side):
-  - **Root cause of Shift+arrows printing `A`/`B`/`C`/`D`:** Haiku 2024–mid-2026 sent modified arrows as legacy SS3 with an embedded modifier digit (`ESC O 2 B` = Shift+Down). A plain SS3 parser treated `2` as the final and inserted the trailing letter. `mod` now accepts `ESC O <mod> <final>` as well as modern `CSI 1;<mod> <final>`.
-  - Also: BeOS raw arrow bytes (`0x1C`–`0x1F`) when built with `__HAIKU__`; 8-bit C1 CSI/SS3; skip xterm `modifyOtherKeys` setup (Haiku misreads `CSI > 4;2 m` as SGR double-underline).
-  - Still Terminal-local: Ctrl+Shift+Up/Down scroll the view (never reach the PTY); Shift+PgUp/PgDn scroll history; no `modifyOtherKeys` / Kitty CSI-u for some Ctrl chords.
+- **Haiku Terminal** (prefer **Kconsole** as a workaround — it speaks closer to standard xterm CSI):
+  - **Shift+arrows printing `A`/`B`/`C`/`D`:** Haiku 2024–mid-2026 sent modified arrows as non-ECMA `ESC O 2 B` (SS3 + digit). A strict one-byte SS3 parser ate `2` and inserted `B`. `mod` accepts that form for compatibility and also the standard xterm `CSI 1;2 B`.
+  - BeOS raw arrow bytes (`0x1C`–`0x1F`) when built with `__HAIKU__`; skip `modifyOtherKeys` setup (Haiku misreads `CSI > 4;2 m` as SGR).
+  - Still Terminal-local: Ctrl+Shift+Up/Down and Shift+PgUp/PgDn never reach the PTY; no CSI-u / modifyOtherKeys.
 
 ## Build & Test
 

@@ -2,7 +2,6 @@
 
 #include "util/utf8.hpp"
 
-#include <cctype>
 #include <charconv>
 
 namespace mod {
@@ -11,6 +10,9 @@ namespace {
 
 constexpr std::string_view kPasteEnd = "\x1b[201~";
 
+// xterm PC-style modifier parameter (private extension on CSI params).
+// ECMA-48 does not define keyboard modifiers; xterm uses: mod = 1 + bitmask
+// (Shift=1, Alt=2, Ctrl=4).
 Modifiers decode_xterm_mods(int mod_param) noexcept {
     Modifiers m{};
     if (mod_param <= 1) {
@@ -32,7 +34,7 @@ std::vector<int> parse_csi_params(std::string_view s) {
             sep = s.size();
         }
         std::string_view token = s.substr(i, sep - i);
-        // Strip sub-parameters separated by ':' (e.g. Kitty event types 47;5:1u)
+        // Kitty / extended params may use ':' sub-parameters; take the primary field.
         if (const std::size_t colon = token.find(':'); colon != std::string_view::npos) {
             token = token.substr(0, colon);
         }
@@ -65,7 +67,6 @@ KeyEvent make_codepoint_key(char32_t cp, Modifiers mods) noexcept {
     if (cp == 127 || cp == 8) {
         return KeyEvent{KeyCode::Backspace, 0, mods};
     }
-    // Normalize Ctrl+Uppercase to Ctrl+lowercase unless Shift is explicitly held.
     if (mods.ctrl && cp >= U'A' && cp <= U'Z' && !mods.shift) {
         cp = cp - U'A' + U'a';
     }
@@ -99,6 +100,23 @@ std::vector<Event> AnsiDecoder::flush_pending_escape() {
     return out;
 }
 
+void AnsiDecoder::begin_csi() noexcept {
+    csi_params_.clear();
+    csi_intermed_.clear();
+    state_ = State::Csi;
+}
+
+void AnsiDecoder::begin_ss3() noexcept {
+    ss3_param_.clear();
+    state_ = State::Ss3;
+}
+
+void AnsiDecoder::cancel_csi() noexcept {
+    csi_params_.clear();
+    csi_intermed_.clear();
+    state_ = State::Ground;
+}
+
 void AnsiDecoder::append_paste_byte(unsigned char b) {
     if (b == 0) {
         paste_prev_cr_ = false;
@@ -117,7 +135,6 @@ void AnsiDecoder::append_paste_byte(unsigned char b) {
         return;
     }
     paste_prev_cr_ = false;
-    // Preserve tabs and all printable ASCII + UTF-8 bytes verbatim; drop raw C0 controls.
     if (b == '\t' || b >= 0x20) {
         paste_buf_.push_back(static_cast<char>(b));
     }
@@ -137,12 +154,10 @@ void AnsiDecoder::process_paste_byte(unsigned char b, std::vector<Event>& out) {
     }
 
     if (paste_end_match_ > 0) {
-        // Previously matched prefix was not the end marker; flush those bytes safely.
         for (std::size_t i = 0; i < paste_end_match_; ++i) {
             append_paste_byte(static_cast<unsigned char>(kPasteEnd[i]));
         }
         paste_end_match_ = 0;
-        // Re-check if current byte starts the end marker (i.e., ESC).
         if (b == static_cast<unsigned char>(kPasteEnd[0])) {
             paste_end_match_ = 1;
             return;
@@ -169,10 +184,8 @@ void AnsiDecoder::emit_single_byte(unsigned char b, Modifiers mods, std::vector<
         return;
     }
 #if defined(__HAIKU__)
-    // Haiku/BeOS InterfaceDefs: B_LEFT/RIGHT/UP/DOWN_ARROW are 0x1C..0x1F.
-    // Terminal usually rewrites these to CSI/SS3, but when raw_char does not
-    // match (or older Terminal builds), the bare control bytes reach the PTY.
-    // On Unix those same bytes mean Ctrl+] / Ctrl+_; on Haiku prefer arrows.
+    // BeOS/Haiku InterfaceDefs arrow constants (not ECMA-48). Prefer arrows over
+    // the Unix Ctrl+] / Ctrl+_ collision on 0x1D / 0x1F when building for Haiku.
     switch (b) {
         case 0x1C: out.emplace_back(KeyEvent{KeyCode::Left, 0, mods}); return;
         case 0x1D: out.emplace_back(KeyEvent{KeyCode::Right, 0, mods}); return;
@@ -203,8 +216,9 @@ void AnsiDecoder::emit_single_byte(unsigned char b, Modifiers mods, std::vector<
 }
 
 void AnsiDecoder::dispatch_ss3(unsigned char final_byte, std::vector<Event>& out) {
-    // Legacy Haiku / some xterm modes encode modifiers as ESC O <mod> <final>
-    // (e.g. ESC O 2 B = Shift+Down). Current Haiku uses CSI 1;<mod> for the same.
+    // ECMA-48 SS3 shifts one graphic. DEC DECCKM reuses SS3 + A/B/C/D as app keys.
+    // Private: some terminals (Haiku 2024–2026) send ESC O <mod> <final> instead of
+    // the xterm CSI 1;<mod> form. Digits collected in ss3_param_ enable that path.
     int mod_param = 0;
     if (!ss3_param_.empty()) {
         const std::vector<int> params = parse_csi_params(ss3_param_);
@@ -234,7 +248,11 @@ void AnsiDecoder::dispatch_ss3(unsigned char final_byte, std::vector<Event>& out
 }
 
 void AnsiDecoder::dispatch_csi(unsigned char final_byte, std::vector<Event>& out) {
-    const std::vector<int> params = parse_csi_params(csi_buf_);
+    // Intermediates (csi_intermed_) identify private DEC functions (e.g. CSI SP q).
+    // Keyboard decoding only needs standardized CUU/CUD/… finals and xterm private ~ / u.
+    (void)csi_intermed_;
+
+    const std::vector<int> params = parse_csi_params(csi_params_);
     const int p0 = params.empty() ? 0 : params[0];
     const int p1 = params.size() >= 2 ? params[1] : 0;
 
@@ -247,14 +265,12 @@ void AnsiDecoder::dispatch_csi(unsigned char final_byte, std::vector<Event>& out
             return;
         }
         if (p0 == 201) {
-            // Stray paste-end outside paste mode: ignore cleanly.
             return;
         }
-        // xterm modifyOtherKeys: ESC [ 27 ; <mod> ; <cp> ~
+        // xterm modifyOtherKeys (private): CSI 27 ; mod ; codepoint ~
         if (p0 == 27 && params.size() >= 3) {
             const Modifiers mods = decode_xterm_mods(params[1]);
-            const auto cp = static_cast<char32_t>(params[2]);
-            out.emplace_back(make_codepoint_key(cp, mods));
+            out.emplace_back(make_codepoint_key(static_cast<char32_t>(params[2]), mods));
             return;
         }
 
@@ -286,15 +302,16 @@ void AnsiDecoder::dispatch_csi(unsigned char final_byte, std::vector<Event>& out
         return;
     }
 
-    // Kitty CSI-u: ESC [ <cp> ; <mod> u
+    // Kitty CSI-u (private final 'u')
     if (final_byte == 'u') {
         if (p0 > 0) {
-            const Modifiers mods = decode_xterm_mods(p1);
-            out.emplace_back(make_codepoint_key(static_cast<char32_t>(p0), mods));
+            out.emplace_back(make_codepoint_key(static_cast<char32_t>(p0), decode_xterm_mods(p1)));
         }
         return;
     }
 
+    // ECMA-48 CUU/CUD/CUF/CUB/CUP finals, plus common Home/End/F-key letters.
+    // xterm modifiers ride on the second parameter (CSI 1 ; mod F).
     const Modifiers mods = decode_xterm_mods(p1);
     KeyCode code = KeyCode::Char;
     switch (final_byte) {
@@ -326,22 +343,23 @@ void AnsiDecoder::process_byte(unsigned char b, std::vector<Event>& out) {
                 state_ = State::Esc;
                 return;
             }
-            // 8-bit C1 controls (equivalent to ESC [ / ESC O).
-            if (b == 0x9B) {
-                csi_buf_.clear();
-                state_ = State::Csi;
+            // ECMA-48 8-bit C1 equivalents of ESC Fe
+            if (b == 0x9B) { // CSI
+                begin_csi();
                 return;
             }
-            if (b == 0x8F) {
-                ss3_param_.clear();
-                state_ = State::Ss3;
+            if (b == 0x8F) { // SS3
+                begin_ss3();
+                return;
+            }
+            if (b == 0x8E) { // SS2
+                state_ = State::Ss2;
                 return;
             }
             if (b < 0x80) {
                 emit_single_byte(b, {}, out);
                 return;
             }
-            // Start of UTF-8 multibyte sequence
             if ((b & 0xE0u) == 0xC0u) {
                 utf8_expected_ = 2;
             } else if ((b & 0xF0u) == 0xE0u) {
@@ -349,7 +367,6 @@ void AnsiDecoder::process_byte(unsigned char b, std::vector<Event>& out) {
             } else if ((b & 0xF8u) == 0xF0u) {
                 utf8_expected_ = 4;
             } else {
-                // Stray continuation or invalid byte: ignore.
                 return;
             }
             utf8_buf_.clear();
@@ -360,7 +377,6 @@ void AnsiDecoder::process_byte(unsigned char b, std::vector<Event>& out) {
 
         case State::Utf8: {
             if ((b & 0xC0u) != 0x80u) {
-                // Broken UTF-8 sequence: abandon and re-process `b` in Ground.
                 utf8_buf_.clear();
                 utf8_expected_ = 0;
                 state_ = State::Ground;
@@ -381,19 +397,21 @@ void AnsiDecoder::process_byte(unsigned char b, std::vector<Event>& out) {
         }
 
         case State::Esc: {
-            if (b == '[') {
-                csi_buf_.clear();
-                state_ = State::Csi;
+            // 7-bit C1: ESC Fe  (ECMA-48 §5.3)
+            if (b == '[') { // CSI
+                begin_csi();
                 return;
             }
-            if (b == 'O') {
-                ss3_param_.clear();
-                state_ = State::Ss3;
+            if (b == 'O') { // SS3
+                begin_ss3();
+                return;
+            }
+            if (b == 'N') { // SS2
+                state_ = State::Ss2;
                 return;
             }
             if (b == 0x1B) {
                 out.emplace_back(KeyEvent{KeyCode::Escape, 0, {}});
-                // Stay in Esc in case second ESC starts a sequence.
                 return;
             }
             state_ = State::Ground;
@@ -404,28 +422,54 @@ void AnsiDecoder::process_byte(unsigned char b, std::vector<Event>& out) {
         }
 
         case State::Csi: {
+            // ECMA-48 §5.4: CSI P…P I…I F  (params, then intermediates, then final)
             if (b >= 0x40 && b <= 0x7E) {
                 dispatch_csi(b, out);
-                csi_buf_.clear();
-                state_ = State::Ground;
-            } else if ((b >= 0x20 && b <= 0x3F) && csi_buf_.size() < 64) {
-                csi_buf_.push_back(static_cast<char>(b));
-            } else {
-                // Malformed or overly long sequence: reset cleanly.
-                csi_buf_.clear();
-                state_ = State::Ground;
+                cancel_csi();
+                return;
+            }
+            if (b >= 0x30 && b <= 0x3F) {
+                // Parameter byte — only before intermediates begin
+                if (csi_intermed_.empty() && csi_params_.size() < 64) {
+                    csi_params_.push_back(static_cast<char>(b));
+                } else {
+                    cancel_csi();
+                    if (b == 0x1B) {
+                        process_byte(b, out);
+                    }
+                }
+                return;
+            }
+            if (b >= 0x20 && b <= 0x2F) {
+                if (csi_intermed_.size() < 8) {
+                    csi_intermed_.push_back(static_cast<char>(b));
+                }
+                return;
+            }
+            // Cancel; re-enter if this byte starts a new sequence
+            cancel_csi();
+            if (b == 0x1B || b == 0x9B || b == 0x8F || b == 0x8E) {
+                process_byte(b, out);
             }
             return;
         }
 
         case State::Ss3: {
-            // Parameter bytes: Haiku 2024–2026 sent ESC O 2 B (Shift+Down), not CSI.
-            if ((b >= 0x30 && b <= 0x3F) && ss3_param_.size() < 16) {
+            // Private-extension digits/'; only (Haiku ESC O 2 B). Pure ECMA-48 SS3
+            // has no parameters — a non-digit final is dispatched immediately.
+            if (((b >= '0' && b <= '9') || b == ';' || b == ':') && ss3_param_.size() < 16) {
                 ss3_param_.push_back(static_cast<char>(b));
                 return;
             }
             dispatch_ss3(b, out);
             ss3_param_.clear();
+            state_ = State::Ground;
+            return;
+        }
+
+        case State::Ss2: {
+            // ECMA-48 SS2: single following byte (rarely used for keys; swallow safely).
+            dispatch_ss3(b, out); // same A/B/C/D map is harmless; unknown finals no-op
             state_ = State::Ground;
             return;
         }
