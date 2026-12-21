@@ -9,6 +9,7 @@
 
 MOD_TEST(Ansi, decoder_ascii_utf8_and_controls) {
     mod::AnsiDecoder dec;
+    // 0x1D / 0x1F: Unix = Ctrl+] / Ctrl+_; Haiku BeOS arrow bytes = Right / Down.
     auto evs = dec.feed("a\xC3\xA9\xE4\xB8\xAD\x01\x1D\x1F\r\t\x7F");
     EXPECT_EQ(evs.size(), 9u);
 
@@ -16,8 +17,13 @@ MOD_TEST(Ansi, decoder_ascii_utf8_and_controls) {
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[1]), (mod::KeyEvent{mod::KeyCode::Char, U'\u00E9', {}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[2]), (mod::KeyEvent{mod::KeyCode::Char, U'\u4E2D', {}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[3]), (mod::KeyEvent{mod::KeyCode::Char, U'a', {.ctrl = true}}));
+#if defined(__HAIKU__)
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[4]), (mod::KeyEvent{mod::KeyCode::Right, 0, {}}));
+    EXPECT_EQ(std::get<mod::KeyEvent>(evs[5]), (mod::KeyEvent{mod::KeyCode::Down, 0, {}}));
+#else
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[4]), (mod::KeyEvent{mod::KeyCode::Char, U']', {.ctrl = true}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[5]), (mod::KeyEvent{mod::KeyCode::Char, U'/', {.ctrl = true}}));
+#endif
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[6]), (mod::KeyEvent{mod::KeyCode::Enter, 0, {}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[7]), (mod::KeyEvent{mod::KeyCode::Tab, 0, {}}));
     EXPECT_EQ(std::get<mod::KeyEvent>(evs[8]), (mod::KeyEvent{mod::KeyCode::Backspace, 0, {}}));
