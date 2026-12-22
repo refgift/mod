@@ -17,11 +17,11 @@ struct EditorOps {
     static void record_delete(Editor& ed, Position pos, std::string text, Position before, Position after, std::uint64_t gid);
     static void erase_selection_if_active(Editor& ed, std::uint64_t gid);
     static void insert_at_cursor(Editor& ed, std::string_view text);
-    static void do_backspace(Editor& ed);
-    static void do_delete(Editor& ed);
-    static void do_delete_word_back(Editor& ed);
-    static void do_undo(Editor& ed);
-    static void do_redo(Editor& ed);
+    static void backspace(Editor& ed);
+    static void delete_forward(Editor& ed);
+    static void delete_word_back(Editor& ed);
+    static void revert(Editor& ed);
+    static void reapply(Editor& ed);
     static void copy_to_clipboards(Editor& ed, std::string text);
     static void handle_paste(Editor& ed, std::string_view text);
 
@@ -34,18 +34,18 @@ struct EditorOps {
     static void move_word(Editor& ed, bool forward, bool extend);
 
     // Structured text & search helpers (editor_text.cpp)
-    static void do_enter_indent(Editor& ed);
-    static void do_tab(Editor& ed);
-    static void do_unindent(Editor& ed);
-    static void do_toggle_comment(Editor& ed);
+    static void enter_indent(Editor& ed);
+    static void indent_tab(Editor& ed);
+    static void unindent(Editor& ed);
+    static void toggle_comment(Editor& ed);
     static void run_search(Editor& ed, std::string_view pattern, bool from_next_char);
     static void run_replace_all(Editor& ed, std::string_view pattern, std::string_view replacement);
 
     // File I/O, autosave & recovery helpers (editor_io.cpp)
     static void sync_group_seq(Editor& ed) noexcept;
     static void maybe_autosave(Editor& ed, bool timer_tick);
-    static void do_save(Editor& ed);
-    static void do_restore_recovery(Editor& ed);
+    static void save(Editor& ed);
+    static void restore_recovery(Editor& ed);
 };
 
 } // namespace mod

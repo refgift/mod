@@ -34,6 +34,7 @@ CORE_SRCS := \
 MAIN_SRC := src/main.cpp
 
 TEST_SRCS := \
+	tests/test_framework.cpp \
 	tests/test_main.cpp \
 	tests/test_model.cpp \
 	tests/test_ansi.cpp \

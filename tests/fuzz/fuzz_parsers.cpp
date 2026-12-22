@@ -274,12 +274,12 @@ MOD_FUZZ(undo_safety, "UndoLog byte accounting and MODU binary persistence/corru
         }
     }
 
-    FUZZ_CHECK(mod::safety::save_undo_history(persisted, doc, target_file, undo_dir),
+    FUZZ_CHECK(mod::safety::save_undo_history(persisted, mod::safety::HistoryKey{doc, target_file, undo_dir}),
                "save_undo_history failed");
 
     // Exact round-trip check
     mod::UndoLog loaded(1024 * 1024);
-    FUZZ_CHECK(mod::safety::load_undo_history(loaded, doc, target_file, undo_dir),
+    FUZZ_CHECK(mod::safety::load_undo_history(loaded, mod::safety::HistoryKey{doc, target_file, undo_dir}),
                "load_undo_history failed on valid file");
     FUZZ_CHECK(ops_equal(loaded.undo_entries(), persisted.undo_entries()),
                "round-tripped undo entries differ");
@@ -292,7 +292,7 @@ MOD_FUZZ(undo_safety, "UndoLog byte accounting and MODU binary persistence/corru
     mod::Document modified_doc;
     (void)modified_doc.insert_text({0, 0}, doc.all_text() + "X");
     mod::UndoLog mismatch_log(1024 * 1024);
-    FUZZ_CHECK(!mod::safety::load_undo_history(mismatch_log, modified_doc, target_file, undo_dir),
+    FUZZ_CHECK(!mod::safety::load_undo_history(mismatch_log, mod::safety::HistoryKey{modified_doc, target_file, undo_dir}),
                "load_undo_history accepted mismatched fingerprint");
 
     // Read valid MODU bytes and fuzz corrupted variants
@@ -343,7 +343,7 @@ MOD_FUZZ(undo_safety, "UndoLog byte accounting and MODU binary persistence/corru
         }
 
         mod::UndoLog probe(1024 * 1024);
-        const bool ok = mod::safety::load_undo_history(probe, doc, target_file, undo_dir);
+        const bool ok = mod::safety::load_undo_history(probe, mod::safety::HistoryKey{doc, target_file, undo_dir});
         // Whether rejected (expected almost always) or accepted (rare no-op mutation),
         // total_bytes accounting must remain exact and never crash/OOM.
         (void)ok;

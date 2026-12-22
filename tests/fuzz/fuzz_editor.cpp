@@ -198,8 +198,8 @@ MOD_FUZZ(editor, "Stateful MVC Editor fuzzing: events, prompts, rendering, undo/
 
     int cols = rng.pick<int>({4, 12, 40, 80});
     int rows = rng.pick<int>({2, 5, 12, 24});
-    ed.set_viewport_size(cols, rows);
-    mod::CellGrid prev_grid = ed.render(cols, rows);
+    (void)ed.step(mod::ResizeEvent{cols, rows});
+    mod::CellGrid prev_grid = ed.frame(cols, rows);
     check_rendered_grid(prev_grid, cols, rows);
 
     for (std::size_t step = 0; step < ctx.steps; ++step) {
@@ -214,11 +214,11 @@ MOD_FUZZ(editor, "Stateful MVC Editor fuzzing: events, prompts, rendering, undo/
             cols = r->cols;
             rows = r->rows;
         }
-        (void)ed.handle_event(ev);
+        (void)ed.step(ev);
         check_editor_invariants(ed);
 
         if (step % 10 == 0) {
-            const mod::CellGrid next_grid = ed.render(cols, rows);
+            const mod::CellGrid next_grid = ed.frame(cols, rows);
             check_rendered_grid(next_grid, cols, rows);
             const std::string diff = mod::AnsiEncoder::diff(&prev_grid, next_grid, ed.config().palette);
             if (!diff.empty()) {
@@ -231,7 +231,7 @@ MOD_FUZZ(editor, "Stateful MVC Editor fuzzing: events, prompts, rendering, undo/
     }
 
     if (use_fs) {
-        ed.cleanup_recovery();
+        (void)ed.leave(true);
     }
 
     // Part B: Undo-to-origin & Redo-back algebraic oracle on a clean in-memory Editor
@@ -241,7 +241,7 @@ MOD_FUZZ(editor, "Stateful MVC Editor fuzzing: events, prompts, rendering, undo/
         const std::string initial_text = base_doc.all_text();
 
         mod::Editor undo_ed(std::move(base_doc), {}, false, {}, random_safe_config(rng, {}));
-        undo_ed.set_viewport_size(40, 12);
+        (void)undo_ed.step(mod::ResizeEvent{40, 12});
 
         const std::size_t edit_steps = std::min<std::size_t>(ctx.steps / 2, 80);
         for (std::size_t s = 0; s < edit_steps; ++s) {
@@ -267,7 +267,7 @@ MOD_FUZZ(editor, "Stateful MVC Editor fuzzing: events, prompts, rendering, undo/
                 });
                 undo_ed.apply_macro(m);
             } else if (op < 92) {
-                (void)undo_ed.handle_event(mod::PasteEvent{rng.utf8_text(16, true)});
+                (void)undo_ed.step(mod::PasteEvent{rng.utf8_text(16, true)});
             } else {
                 // Mix in mid-stream undo/redo too (must still unwind cleanly to initial_text)
                 undo_ed.apply_symbol(rng.chance(1, 2) ? mod::Symbol::Undo : mod::Symbol::Redo);

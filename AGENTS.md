@@ -166,21 +166,21 @@ All production code lives under `namespace mod` (helpers: `mod::utf8`, `mod::bas
 
 ```
 TTY bytes → AnsiDecoder → Event (Key|Paste|Resize|Tick)
-  → Editor::handle_event → keymap → Symbol | Macro | TokenOp
+  → Editor::step(Event) → keymap → Symbol | Macro | TokenOp
   → mutates Document + UndoLog
-  → Editor::render → view::render(Document, ViewState) → CellGrid
+  → Editor::frame → view::render(Document, ViewState) → CellGrid
   → AnsiEncoder::diff(prev, next, palette) → single TTY write
 ```
 
 - **Model** (`Document`): vector of per-line `GapBuffer`. Load/save via `std::expected<..., IoError>`. Refuses non-regular files, NUL binary, size/memory limits. Atomic save: sibling temp + `fchmod` + `fsync` + `rename` (follows symlinks).
 - **View**: pure functions over `const Document&` + `ViewState`. No mutation. `CellGrid` is mark/show/hide; wide glyphs use `width` 2 + continuation cell `width` 0.
-- **Controller** (`Editor`): owns doc, undo, viewport, prompt, nesting cache, clipboard/status. `main.cpp` owns the terminal and only calls `handle_event` / `render` / OSC 52 write / recovery on hangup.
+- **Controller** (`Editor`): owns doc, undo, viewport, prompt, nesting cache, clipboard/status. `main.cpp` owns the terminal and only calls the session trio `step` / `frame` / `leave` (plus OSC 52 write).
 
 ### Editor translation-unit split
 
 | File | Responsibility |
 |------|----------------|
-| `editor.hpp` / `editor.cpp` | Public API, ctor/`open_file`, `apply_*`, `handle_event`, `render` |
+| `editor.hpp` / `editor.cpp` | Public API, ctor/`open_file`, `apply_*`, session trio `step`/`frame`/`leave` |
 | `editor_ops.hpp` | `struct EditorOps` — **friend** of `Editor`; static helpers only |
 | `editor_edit.cpp` | insert/delete/undo/redo/clipboard/paste |
 | `editor_motion.cpp` | cursor motion, word moves, preferred visual column |
@@ -216,7 +216,7 @@ Action tiers (Smalltalk/led style):
 
 - Crash recovery beside file: `.<name>.mod.recovery` (`mod::safety::recovery_path_for`)
 - Persistent undo: `$TMPDIR/mod-<uid>/` or `/tmp/mod-<uid>/` mode `0700`, keyed by content fingerprint
-- `main` writes recovery when `next_event` returns empty (SIGTERM/SIGHUP/TTY close); clean quit calls `cleanup_recovery`
+- `main` calls `leave(false)` when `next_event` returns empty (SIGTERM/SIGHUP/TTY close); clean quit uses `leave(true)`
 
 ### Config
 

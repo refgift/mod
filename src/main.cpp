@@ -171,7 +171,7 @@ int main(int argc, char* argv[]) {
     std::optional<mod::CellGrid> prev_grid;
     for (;;) {
         const auto [cols, rows] = term.size();
-        mod::CellGrid next_grid = editor.render(cols, rows);
+        mod::CellGrid next_grid = editor.frame(cols, rows);
         const std::string frame =
             mod::AnsiEncoder::diff(prev_grid ? &*prev_grid : nullptr, next_grid, editor.config().palette);
         if (!frame.empty() && !term.write_all(frame)) {
@@ -185,10 +185,10 @@ int main(int argc, char* argv[]) {
         auto ev = term.next_event(idle_ms);
         if (!ev) {
             // Terminal closed / SIGTERM / SIGHUP: atomically persist unsaved buffer.
-            (void)editor.write_recovery_if_modified();
+            (void)editor.leave(false);
             break;
         }
-        const mod::StepResult step = editor.handle_event(*ev);
+        const mod::StepResult step = editor.step(*ev);
         if (step.osc52_copy) {
             const std::string osc = mod::AnsiEncoder::osc52_copy(*step.osc52_copy);
             if (!osc.empty()) {
@@ -196,7 +196,7 @@ int main(int argc, char* argv[]) {
             }
         }
         if (step.quit) {
-            editor.cleanup_recovery();
+            (void)editor.leave(true);
             break;
         }
     }

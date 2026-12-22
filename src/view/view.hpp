@@ -17,6 +17,7 @@ struct MatchSpan {
     bool operator==(const MatchSpan&) const = default;
 };
 
+// Mutable viewport owned by the editor (scroll, size, sticky column, chrome flags).
 struct ViewportState {
     std::size_t scroll_row = 0;
     int scroll_col = 0;
@@ -29,19 +30,15 @@ struct ViewportState {
     bool colorize = false;
 };
 
+// Pure render input: caret/selection + a viewport snapshot + status chrome.
 struct ViewState {
     Position cursor{};
     std::optional<Position> selection_anchor;
     std::optional<MatchSpan> active_match;
-    std::size_t scroll_row = 0;
-    int scroll_col = 0;
-    int tab_width = 4;
-    bool show_line_numbers = false;
-    bool word_wrap = false;
+    ViewportState port{};
     bool show_version = true;
-    bool colorize = false;
     SyntaxProfile syntax_profile = SyntaxProfile::Generic;
-    NestingCache* nesting_cache = nullptr; // optional non-owning cache
+    NestingCache* nesting_cache = nullptr; // optional non-owning
     bool modified = false;
     std::string_view filename;
     std::string_view status_message;

@@ -50,7 +50,7 @@ bool range_all_commented(
 
 } // namespace
 
-void EditorOps::do_enter_indent(Editor& ed) {
+void EditorOps::enter_indent(Editor& ed) {
     const std::uint64_t gid = next_gid(ed);
     erase_selection_if_active(ed, gid);
     const std::string line = ed.doc_.line_text(ed.cursor_.line);
@@ -83,7 +83,7 @@ void EditorOps::do_enter_indent(Editor& ed) {
     ed.view_.preferred_vcol = -1;
 }
 
-void EditorOps::do_tab(Editor& ed) {
+void EditorOps::indent_tab(Editor& ed) {
     if (ed.config_.spaces_for_tab) {
         const int vcol = utf8::visual_column(ed.doc_.line_text(ed.cursor_.line), ed.cursor_.col, ed.view_.tab_width);
         const int spaces = ed.view_.tab_width - (vcol % ed.view_.tab_width);
@@ -93,7 +93,7 @@ void EditorOps::do_tab(Editor& ed) {
     }
 }
 
-void EditorOps::do_unindent(Editor& ed) {
+void EditorOps::unindent(Editor& ed) {
     const std::string line = ed.doc_.line_text(ed.cursor_.line);
     std::size_t remove_count = 0;
     if (!line.empty() && line[0] == '\t') {
@@ -116,7 +116,7 @@ void EditorOps::do_unindent(Editor& ed) {
     ed.view_.preferred_vcol = -1;
 }
 
-void EditorOps::do_toggle_comment(Editor& ed) {
+void EditorOps::toggle_comment(Editor& ed) {
     const std::string_view token = comment_prefix_for(ed.syntax_profile_);
     std::size_t first_line = ed.cursor_.line;
     std::size_t last_line = ed.cursor_.line;

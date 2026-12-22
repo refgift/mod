@@ -21,6 +21,10 @@ namespace mod {
 
 struct EditorOps;
 
+// Session loop verbs (Document Primacy: control absorbs, view reports, edge keeps):
+//   step  — Event in  (Key | Paste | Resize | Tick)
+//   frame — CellGrid out (pure projection of document + caret)
+//   leave — durability edge (stash recovery on hangup, drop it on clean quit)
 class Editor {
 public:
     Editor() = default;
@@ -38,42 +42,47 @@ public:
         LoadLimits limits = {}
     );
 
-    // Three-tier Smalltalk-80 / led action interface:
+    // Edit language (Symbol / Macro / Token) — tests and keymap dispatch.
     void apply_symbol(Symbol sym, char32_t ch = 0, bool extend_selection = false);
     void apply_macro(Macro macro);
     void apply_token(TokenOp op, TokenKind kind = TokenKind::None, char32_t ch = 0);
 
-    [[nodiscard]] StepResult handle_event(const Event& ev);
-    [[nodiscard]] CellGrid render(int cols, int rows);
+    // Session trio
+    [[nodiscard]] StepResult step(const Event& ev);
+    [[nodiscard]] CellGrid frame(int cols, int rows);
+    // clean_quit: drop recovery. hangup: write recovery when dirty. Returns true if recovery written.
+    bool leave(bool clean_quit);
 
+    // Setup (CLI / tests) before the session loop
     void goto_position(std::size_t one_based_line, std::size_t one_based_col = 1);
-    void set_viewport_size(int cols, int rows) noexcept;
-    void set_colorize(bool enabled) noexcept;
-    void set_word_wrap(bool enabled) noexcept;
-    void set_syntax_profile(SyntaxProfile profile) noexcept;
-    bool write_recovery_if_modified();
-    void cleanup_recovery() noexcept;
+    void set_colorize(bool enabled);
+    void set_word_wrap(bool enabled);
+    void set_syntax_profile(SyntaxProfile profile);
 
-    [[nodiscard]] const Document& document() const noexcept;
-    [[nodiscard]] const Config& config() const noexcept;
-    [[nodiscard]] Position cursor() const noexcept;
-    [[nodiscard]] std::optional<Position> selection_anchor() const noexcept;
+    [[nodiscard]] const Document& document() const;
+    [[nodiscard]] const Config& config() const;
+    [[nodiscard]] Position cursor() const;
+    [[nodiscard]] std::optional<Position> selection_anchor() const;
     [[nodiscard]] std::string selected_text() const;
-    [[nodiscard]] bool modified() const noexcept;
-    [[nodiscard]] bool save_blocked() const noexcept;
-    [[nodiscard]] bool recovery_available() const noexcept;
-    [[nodiscard]] bool show_line_numbers() const noexcept;
-    [[nodiscard]] bool word_wrap() const noexcept;
-    [[nodiscard]] bool colorize() const noexcept;
-    [[nodiscard]] SyntaxProfile syntax_profile() const noexcept;
-    [[nodiscard]] TokenKind active_token() const noexcept;
-    [[nodiscard]] std::string_view prompt_text() const noexcept;
-    [[nodiscard]] std::string_view status_message() const noexcept;
-    [[nodiscard]] std::string_view clipboard() const noexcept;
-    [[nodiscard]] const std::filesystem::path& filename() const noexcept;
+    [[nodiscard]] bool modified() const;
+    [[nodiscard]] bool save_blocked() const;
+    [[nodiscard]] bool recovery_available() const;
+    [[nodiscard]] bool show_line_numbers() const;
+    [[nodiscard]] bool word_wrap() const;
+    [[nodiscard]] bool colorize() const;
+    [[nodiscard]] SyntaxProfile syntax_profile() const;
+    [[nodiscard]] TokenKind active_token() const;
+    [[nodiscard]] std::string_view prompt_text() const;
+    [[nodiscard]] std::string_view status_message() const;
+    [[nodiscard]] std::string_view clipboard() const;
+    [[nodiscard]] const std::filesystem::path& filename() const;
 
 private:
     friend struct EditorOps;
+
+    void set_viewport_size(int cols, int rows);
+    bool write_recovery_if_modified();
+    void cleanup_recovery();
 
     Document doc_;
     UndoLog undo_;

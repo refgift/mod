@@ -6,10 +6,11 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
-#include <string>
 #include <string_view>
 
 namespace mod::safety {
+
+using Path = std::filesystem::path;
 
 struct Fingerprint {
     std::uint64_t hash_a = 0;
@@ -18,37 +19,27 @@ struct Fingerprint {
     bool operator==(const Fingerprint&) const = default;
 };
 
+// Target file + optional history store root (empty => default_undo_dir).
+struct HistoryKey {
+    const Document& doc;
+    Path file;
+    Path store{};
+};
+
 [[nodiscard]] Fingerprint fingerprint_text(std::string_view text) noexcept;
 [[nodiscard]] Fingerprint fingerprint_document(const Document& doc);
 
-// Recovery file lives beside the edited file as ".<name>.mod.recovery" so it survives reboots.
-[[nodiscard]] std::filesystem::path recovery_path_for(const std::filesystem::path& file);
-[[nodiscard]] bool has_recovery_file(const std::filesystem::path& file) noexcept;
-[[nodiscard]] std::expected<void, IoError> write_recovery_file(
-    const Document& doc,
-    const std::filesystem::path& file
-);
-void remove_recovery_file(const std::filesystem::path& file) noexcept;
+// Sibling recovery: ".<name>.mod.recovery" next to the edited path.
+[[nodiscard]] Path recovery_path_for(const Path& file);
+[[nodiscard]] bool has_recovery_file(const Path& file) noexcept;
+[[nodiscard]] std::expected<void, IoError> write_recovery_file(const Document& doc, const Path& file);
+void remove_recovery_file(const Path& file) noexcept;
 
-// Persistent undo lives in a 0700 per-user directory ($TMPDIR/mod-<uid> or /tmp/mod-<uid>).
-[[nodiscard]] std::filesystem::path default_undo_dir();
-[[nodiscard]] std::filesystem::path undo_path_for(
-    const std::filesystem::path& file,
-    const std::filesystem::path& undo_dir = {}
-);
+// Per-user 0700 history root ($TMPDIR/mod-<uid> or /tmp/mod-<uid>).
+[[nodiscard]] Path default_undo_dir();
+[[nodiscard]] Path undo_path_for(const Path& file, const Path& store = {});
 
-[[nodiscard]] bool save_undo_history(
-    const UndoLog& log,
-    const Document& doc,
-    const std::filesystem::path& file,
-    const std::filesystem::path& undo_dir = {}
-);
-
-[[nodiscard]] bool load_undo_history(
-    UndoLog& log,
-    const Document& doc,
-    const std::filesystem::path& file,
-    const std::filesystem::path& undo_dir = {}
-);
+[[nodiscard]] bool save_undo_history(const UndoLog& log, const HistoryKey& key);
+[[nodiscard]] bool load_undo_history(UndoLog& log, const HistoryKey& key);
 
 } // namespace mod::safety

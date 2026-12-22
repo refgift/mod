@@ -1,7 +1,5 @@
 #pragma once
 
-#include <iostream>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -14,20 +12,18 @@ struct TestCase {
     void (*fn)();
 };
 
-inline std::vector<TestCase>& registry() {
-    static std::vector<TestCase> cases;
-    return cases;
-}
+[[nodiscard]] std::vector<TestCase>& registry();
 
 struct Registrar {
-    Registrar(std::string suite, std::string name, void (*fn)()) {
-        registry().push_back(TestCase{std::move(suite), std::move(name), fn});
-    }
+    Registrar(std::string suite, std::string name, void (*fn)());
 };
 
 struct Failure : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
+
+void check_true(bool ok, const char* file, int line, const char* expr);
+void check_eq_failed(const char* file, int line, const char* actual_expr, const char* expected_expr);
 
 #define MOD_TEST(suite, name)                                                     \
     static void mod_test_##suite##_##name();                                      \
@@ -37,13 +33,7 @@ struct Failure : std::runtime_error {
     static void mod_test_##suite##_##name()
 
 #define EXPECT_TRUE(cond)                                                         \
-    do {                                                                          \
-        if (!(cond)) {                                                            \
-            std::ostringstream oss;                                               \
-            oss << __FILE__ << ":" << __LINE__ << ": expected true: " << #cond;   \
-            throw ::mod::test::Failure(oss.str());                                \
-        }                                                                         \
-    } while (false)
+    ::mod::test::check_true(static_cast<bool>(cond), __FILE__, __LINE__, #cond)
 
 #define EXPECT_FALSE(cond) EXPECT_TRUE(!(cond))
 
@@ -52,10 +42,7 @@ struct Failure : std::runtime_error {
         const auto& a_ = (actual);                                                \
         const auto& e_ = (expected);                                              \
         if (!(a_ == e_)) {                                                        \
-            std::ostringstream oss;                                               \
-            oss << __FILE__ << ":" << __LINE__ << ": mismatch for " << #actual    \
-                << " == " << #expected;                                           \
-            throw ::mod::test::Failure(oss.str());                                \
+            ::mod::test::check_eq_failed(__FILE__, __LINE__, #actual, #expected); \
         }                                                                         \
     } while (false)
 

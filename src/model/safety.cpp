@@ -224,90 +224,78 @@ Fingerprint fingerprint_document(const Document& doc) {
     return Fingerprint{h1, h2, total};
 }
 
-std::filesystem::path recovery_path_for(const std::filesystem::path& file) {
+Path recovery_path_for(const Path& file) {
     if (file.empty()) {
         return {};
     }
-    const std::filesystem::path parent =
-        file.has_parent_path() ? file.parent_path() : std::filesystem::path(".");
+    const Path parent = file.has_parent_path() ? file.parent_path() : Path(".");
     const std::string name = "." + file.filename().string() + ".mod.recovery";
     return parent / name;
 }
 
-bool has_recovery_file(const std::filesystem::path& file) noexcept {
+bool has_recovery_file(const Path& file) noexcept {
     if (file.empty()) {
         return false;
     }
-    const std::filesystem::path rec = recovery_path_for(file);
+    const Path rec = recovery_path_for(file);
     struct stat st {};
     return ::lstat(rec.c_str(), &st) == 0 && S_ISREG(st.st_mode);
 }
 
-std::expected<void, IoError> write_recovery_file(
-    const Document& doc,
-    const std::filesystem::path& file
-) {
-    const std::filesystem::path rec = recovery_path_for(file);
+std::expected<void, IoError> write_recovery_file(const Document& doc, const Path& file) {
+    const Path rec = recovery_path_for(file);
     if (rec.empty()) {
         return std::unexpected(IoError{IoErrorKind::WriteFailed, "No filename for recovery"});
     }
     return doc.save_file(rec);
 }
 
-void remove_recovery_file(const std::filesystem::path& file) noexcept {
+void remove_recovery_file(const Path& file) noexcept {
     if (file.empty()) {
         return;
     }
-    const std::filesystem::path rec = recovery_path_for(file);
+    const Path rec = recovery_path_for(file);
     if (!rec.empty()) {
         ::unlink(rec.c_str());
     }
 }
 
-std::filesystem::path default_undo_dir() {
+Path default_undo_dir() {
     const char* tmp = std::getenv("TMPDIR");
-    const std::filesystem::path base = (tmp && *tmp) ? std::filesystem::path(tmp) : std::filesystem::path("/tmp");
+    const Path base = (tmp && *tmp) ? Path(tmp) : Path("/tmp");
     return base / ("mod-" + std::to_string(static_cast<unsigned long>(::getuid())));
 }
 
-std::filesystem::path undo_path_for(
-    const std::filesystem::path& file,
-    const std::filesystem::path& undo_dir
-) {
+Path undo_path_for(const Path& file, const Path& store) {
     if (file.empty()) {
         return {};
     }
     std::error_code ec;
-    std::filesystem::path key_path = std::filesystem::weakly_canonical(file, ec);
+    Path key_path = std::filesystem::weakly_canonical(file, ec);
     if (ec || key_path.empty()) {
         key_path = file;
     }
     const Fingerprint fp = fingerprint_text(key_path.string());
-    const std::filesystem::path dir = undo_dir.empty() ? default_undo_dir() : undo_dir;
+    const Path dir = store.empty() ? default_undo_dir() : store;
     return dir / (hex_u64(fp.hash_a) + hex_u64(fp.hash_b) + ".undo");
 }
 
-bool save_undo_history(
-    const UndoLog& log,
-    const Document& doc,
-    const std::filesystem::path& file,
-    const std::filesystem::path& undo_dir
-) {
-    if (file.empty()) {
+bool save_undo_history(const UndoLog& log, const HistoryKey& key) {
+    if (key.file.empty()) {
         return false;
     }
-    const std::filesystem::path dir = undo_dir.empty() ? default_undo_dir() : undo_dir;
+    const Path dir = key.store.empty() ? default_undo_dir() : key.store;
     if (!ensure_secure_dir(dir)) {
         return false;
     }
-    const std::filesystem::path target = undo_path_for(file, dir);
+    const Path target = undo_path_for(key.file, dir);
 
     const auto& u_ops = log.undo_entries();
     const auto& r_ops = log.redo_entries();
     const std::size_t u_start = (u_ops.size() > kMaxPersistedOps) ? (u_ops.size() - kMaxPersistedOps) : 0;
     const std::size_t r_start = (r_ops.size() > kMaxPersistedOps) ? (r_ops.size() - kMaxPersistedOps) : 0;
 
-    const Fingerprint fp = fingerprint_document(doc);
+    const Fingerprint fp = fingerprint_document(key.doc);
     std::string payload;
     payload.reserve(64 + log.total_bytes());
     payload.append(kUndoMagic.data(), kUndoMagic.size());
@@ -346,17 +334,12 @@ bool save_undo_history(
     return true;
 }
 
-bool load_undo_history(
-    UndoLog& log,
-    const Document& doc,
-    const std::filesystem::path& file,
-    const std::filesystem::path& undo_dir
-) {
-    if (file.empty()) {
+bool load_undo_history(UndoLog& log, const HistoryKey& key) {
+    if (key.file.empty()) {
         return false;
     }
-    const std::filesystem::path dir = undo_dir.empty() ? default_undo_dir() : undo_dir;
-    const std::filesystem::path target = undo_path_for(file, dir);
+    const Path dir = key.store.empty() ? default_undo_dir() : key.store;
+    const Path target = undo_path_for(key.file, dir);
 
     struct stat st {};
     if (::lstat(target.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::getuid()) {
@@ -385,8 +368,7 @@ bool load_undo_history(
         return false;
     }
 
-    // Refuse stale history if file content changed externally!
-    if (saved_fp != fingerprint_document(doc)) {
+    if (saved_fp != fingerprint_document(key.doc)) {
         return false;
     }
     if (u_count > kMaxPersistedOps || r_count > kMaxPersistedOps) {

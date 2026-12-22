@@ -41,7 +41,7 @@ private:
 };
 
 mod::StepResult send_key(mod::Editor& ed, mod::KeyCode code, char32_t cp = 0, mod::Modifiers mods = {}) {
-    return ed.handle_event(mod::KeyEvent{code, cp, mods});
+    return ed.step(mod::KeyEvent{code, cp, mods});
 }
 
 void type_ascii(mod::Editor& ed, std::string_view s) {
@@ -111,7 +111,7 @@ MOD_TEST(Safety, recovery_for_unsaved_new_file) {
     {
         mod::Editor ed = mod::Editor::open_file(file, cfg);
         type_ascii(ed, "unsaved draft");
-        EXPECT_TRUE(ed.write_recovery_if_modified());
+        EXPECT_TRUE(ed.leave(false));
         EXPECT_TRUE(mod::safety::has_recovery_file(file));
     }
 
@@ -137,7 +137,7 @@ MOD_TEST(Safety, persistent_undo_across_sessions_and_permissions) {
     {
         mod::Editor ed = mod::Editor::open_file(file, cfg);
         ed.goto_position(1, 11);
-        (void)ed.handle_event(mod::PasteEvent{"\nint y = 2;"});
+        (void)ed.step(mod::PasteEvent{"\nint y = 2;"});
         (void)send_key(ed, mod::KeyCode::Char, U's', {.ctrl = true});
         EXPECT_FALSE(ed.modified());
     }

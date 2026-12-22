@@ -9,7 +9,7 @@
 namespace {
 
 mod::StepResult send_key(mod::Editor& ed, mod::KeyCode code, char32_t cp = 0, mod::Modifiers mods = {}) {
-    return ed.handle_event(mod::KeyEvent{code, cp, mods});
+    return ed.step(mod::KeyEvent{code, cp, mods});
 }
 
 void type_ascii(mod::Editor& ed, std::string_view s) {
@@ -54,7 +54,7 @@ MOD_TEST(Mvc, selection_copy_cut_lossless_paste_and_osc52) {
         "┌──┐";
 
     // Bracketed paste inserts verbatim in one undo step
-    (void)ed.handle_event(mod::PasteEvent{md});
+    (void)ed.step(mod::PasteEvent{md});
     EXPECT_EQ(ed.document().all_text(), md);
     EXPECT_TRUE(ed.modified());
 
@@ -81,7 +81,7 @@ MOD_TEST(Mvc, selection_copy_cut_lossless_paste_and_osc52) {
 
 MOD_TEST(Mvc, regex_search_wrap_and_invalid_pattern) {
     mod::Editor ed;
-    (void)ed.handle_event(mod::PasteEvent{"alpha 123\nbeta 456\nalpha 789"});
+    (void)ed.step(mod::PasteEvent{"alpha 123\nbeta 456\nalpha 789"});
     ed.goto_position(1, 1);
 
     // Search via Ctrl+/
@@ -107,7 +107,7 @@ MOD_TEST(Mvc, regex_search_wrap_and_invalid_pattern) {
 
 MOD_TEST(Mvc, goto_line_numbers_view_grid_and_quit_guard) {
     mod::Editor ed;
-    (void)ed.handle_event(mod::PasteEvent{"line one\nline two\nline three"});
+    (void)ed.step(mod::PasteEvent{"line one\nline two\nline three"});
 
     // Ctrl+G -> 2:6
     (void)send_key(ed, mod::KeyCode::Char, U'g', {.ctrl = true});
@@ -117,7 +117,7 @@ MOD_TEST(Mvc, goto_line_numbers_view_grid_and_quit_guard) {
     EXPECT_EQ(ed.cursor().col, 5u);
 
     // Render without line numbers
-    mod::CellGrid g1 = ed.render(40, 5);
+    mod::CellGrid g1 = ed.frame(40, 5);
     EXPECT_EQ(g1.row_utf8(0), std::string("line one"));
     EXPECT_EQ(g1.row_utf8(1), std::string("line two"));
     EXPECT_EQ(g1.caret(), (std::pair<int, int>{5, 1}));
@@ -125,7 +125,7 @@ MOD_TEST(Mvc, goto_line_numbers_view_grid_and_quit_guard) {
     // Toggle line numbers with F2
     (void)send_key(ed, mod::KeyCode::F2);
     EXPECT_TRUE(ed.show_line_numbers());
-    mod::CellGrid g2 = ed.render(40, 5);
+    mod::CellGrid g2 = ed.frame(40, 5);
     EXPECT_EQ(g2.row_utf8(0), std::string("  1 line one"));
     EXPECT_EQ(g2.row_utf8(1), std::string("  2 line two"));
     EXPECT_EQ(g2.caret(), (std::pair<int, int>{9, 1}));
@@ -141,11 +141,11 @@ MOD_TEST(Mvc, goto_line_numbers_view_grid_and_quit_guard) {
 
 MOD_TEST(Mvc, paste_into_search_prompt_uses_first_line) {
     mod::Editor ed;
-    (void)ed.handle_event(mod::PasteEvent{"hello world\nsecond line"});
+    (void)ed.step(mod::PasteEvent{"hello world\nsecond line"});
     ed.goto_position(1, 1);
 
     (void)send_key(ed, mod::KeyCode::Char, U'/', {.ctrl = true});
-    (void)ed.handle_event(mod::PasteEvent{"second\nignored"});
+    (void)ed.step(mod::PasteEvent{"second\nignored"});
     EXPECT_EQ(ed.prompt_text(), std::string_view("second"));
     (void)send_key(ed, mod::KeyCode::Enter);
     EXPECT_EQ(ed.cursor().line, 1u);
@@ -162,7 +162,7 @@ MOD_TEST(Mvc, replace_selection_undoes_and_redoes_atomically) {
     EXPECT_EQ(ed.selected_text(), std::string("world"));
 
     // Replace selection via paste
-    (void)ed.handle_event(mod::PasteEvent{"mod"});
+    (void)ed.step(mod::PasteEvent{"mod"});
     EXPECT_EQ(ed.document().all_text(), std::string("hello mod"));
 
     // One undo restores "hello world" completely
@@ -181,7 +181,7 @@ MOD_TEST(Mvc, nesting_separate_braces_and_parens_and_f4_toggle) {
     EXPECT_TRUE(ed.colorize());
     EXPECT_EQ(ed.syntax_profile(), mod::SyntaxProfile::CLike);
 
-    mod::CellGrid g = ed.render(40, 4);
+    mod::CellGrid g = ed.frame(40, 4);
     // "{ { if ((a)) { } } }"
     //  0 2    78 1011 13 15 17 19
     EXPECT_EQ(g.at(0, 0).quality, mod::Quality::Nest1);   // outer {
@@ -200,14 +200,14 @@ MOD_TEST(Mvc, nesting_separate_braces_and_parens_and_f4_toggle) {
     // F4 turns colorization off completely
     (void)send_key(ed, mod::KeyCode::F4);
     EXPECT_FALSE(ed.colorize());
-    mod::CellGrid off = ed.render(40, 4);
+    mod::CellGrid off = ed.frame(40, 4);
     EXPECT_EQ(off.at(0, 0).quality, mod::Quality::Normal);
     EXPECT_EQ(off.at(7, 0).quality, mod::Quality::Normal);
 
     // F4 turns it back on
     (void)send_key(ed, mod::KeyCode::F4);
     EXPECT_TRUE(ed.colorize());
-    mod::CellGrid on = ed.render(40, 4);
+    mod::CellGrid on = ed.frame(40, 4);
     EXPECT_EQ(on.at(0, 0).quality, mod::Quality::Nest1);
 
     // Plain markdown defaults to colorization off
@@ -227,7 +227,7 @@ MOD_TEST(Mvc, nesting_deep_lisp_cyclic_and_lisp_syntax) {
     EXPECT_TRUE(ed.colorize());
     EXPECT_EQ(ed.syntax_profile(), mod::SyntaxProfile::Lisp);
 
-    mod::CellGrid g = ed.render(40, 4);
+    mod::CellGrid g = ed.frame(40, 4);
     // Depths 1..8 cycle through Nest1..Nest6, Nest1, Nest2
     EXPECT_EQ(g.at(0, 0).quality, mod::Quality::Nest1);
     EXPECT_EQ(g.at(1, 0).quality, mod::Quality::Nest2);
@@ -257,7 +257,7 @@ MOD_TEST(Mvc, nesting_mismatch_recovery_live_recolor_and_ctrl_bracket) {
     (void)doc.insert_text({0, 0}, "{ ( }\n{ ok }");
     mod::Editor ed(std::move(doc), "bad.c");
 
-    mod::CellGrid g = ed.render(40, 4);
+    mod::CellGrid g = ed.frame(40, 4);
     EXPECT_EQ(g.at(0, 0).quality, mod::Quality::Nest1);    // {
     EXPECT_EQ(g.at(2, 0).quality, mod::Quality::Nest1);    // (
     EXPECT_EQ(g.at(4, 0).quality, mod::Quality::Mismatch); // } mismatches (
@@ -268,10 +268,10 @@ MOD_TEST(Mvc, nesting_mismatch_recovery_live_recolor_and_ctrl_bracket) {
     // Editing line 0 to add an unmatched '{' shifts line 1 to Nest2; undo restores Nest1
     ed.goto_position(1, 1);
     (void)send_key(ed, mod::KeyCode::Char, U'{');
-    mod::CellGrid shifted = ed.render(40, 4);
+    mod::CellGrid shifted = ed.frame(40, 4);
     EXPECT_EQ(shifted.at(0, 1).quality, mod::Quality::Nest2);
     (void)send_key(ed, mod::KeyCode::Char, U'z', {.ctrl = true});
-    mod::CellGrid restored = ed.render(40, 4);
+    mod::CellGrid restored = ed.frame(40, 4);
     EXPECT_EQ(restored.at(0, 1).quality, mod::Quality::Nest1);
 
     // Ctrl+] jumps between matching '{' and '}' on line 1
@@ -284,7 +284,7 @@ MOD_TEST(Mvc, nesting_mismatch_recovery_live_recolor_and_ctrl_bracket) {
 
 MOD_TEST(Mvc, regex_replace_all_atomic_undo_and_redo) {
     mod::Editor ed;
-    (void)ed.handle_event(mod::PasteEvent{"foo 1 foo 2\nbar\nfoo 3"});
+    (void)ed.step(mod::PasteEvent{"foo 1 foo 2\nbar\nfoo 3"});
     ed.goto_position(1, 1);
 
     // Ctrl+R -> pattern "foo ([0-9]+)" -> replacement "baz"
@@ -382,7 +382,7 @@ MOD_TEST(Mvc, soft_word_wrap_f5_layout_and_caret) {
     // Put cursor on 'a' of "again" (byte 12)
     ed.goto_position(1, 13);
     // Width 12: "hello world " (12 cols) wraps to row 0, "again" to row 1, "next" to row 2
-    mod::CellGrid g = ed.render(12, 5);
+    mod::CellGrid g = ed.frame(12, 5);
     EXPECT_EQ(g.row_utf8(0), std::string("hello world"));
     EXPECT_EQ(g.row_utf8(1), std::string("again"));
     EXPECT_EQ(g.row_utf8(2), std::string("next"));
@@ -393,12 +393,12 @@ MOD_TEST(Mvc, soft_word_wrap_f5_layout_and_caret) {
     EXPECT_EQ(ed.document().line_text(0), std::string("hello world again"));
 
     // Status bar displays version by default and hides it when show_version=0
-    mod::CellGrid wide = ed.render(60, 5);
+    mod::CellGrid wide = ed.frame(60, 5);
     EXPECT_TRUE(wide.row_utf8(4).find("mod 0.1.0") != std::string::npos);
 
     mod::Config no_ver = mod::Config::parse("show_version=0\n");
     mod::Editor ed2(mod::Document{}, "notes.md", false, {}, no_ver);
-    mod::CellGrid g_no_ver = ed2.render(60, 5);
+    mod::CellGrid g_no_ver = ed2.frame(60, 5);
     EXPECT_TRUE(g_no_ver.row_utf8(4).find("mod 0.1.0") == std::string::npos);
 }
 

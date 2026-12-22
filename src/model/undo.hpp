@@ -23,7 +23,7 @@ struct EditOp {
     Position cursor_after{};
     std::uint64_t group_id = 0;
 
-    // End position of `text` laid out from `pos` (byte cols; newline advances line).
+    // End of `text` laid out from `pos` (byte cols; newline advances line).
     [[nodiscard]] Position text_end() const noexcept;
 };
 
@@ -37,7 +37,7 @@ public:
     void push_redo(EditOp op);
     void repush_undo(EditOp op);
     void clear() noexcept;
-    void restore(std::deque<EditOp> undo_ops, std::deque<EditOp> redo_ops);
+    void restore(std::deque<EditOp> past, std::deque<EditOp> future);
 
     [[nodiscard]] std::size_t undo_count() const noexcept;
     [[nodiscard]] std::size_t redo_count() const noexcept;
@@ -51,12 +51,12 @@ private:
     static std::size_t op_cost(const EditOp& op) noexcept;
     static std::size_t sum_cost(const std::deque<EditOp>& ops) noexcept;
     void enforce_cap() noexcept;
-    void discard_redo() noexcept;
+    void discard_future() noexcept;
     void add(std::deque<EditOp>& side, EditOp op);
     [[nodiscard]] std::optional<EditOp> pop(std::deque<EditOp>& side);
 
-    std::deque<EditOp> undo_;
-    std::deque<EditOp> redo_;
+    std::deque<EditOp> past_;
+    std::deque<EditOp> future_;
     std::size_t total_bytes_ = 0;
     std::size_t max_bytes_ = 0;
 };

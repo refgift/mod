@@ -6,6 +6,8 @@
 #include <array>
 #include <bit>
 #include <iomanip>
+#include <sstream>
+#include <stdexcept>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -190,6 +192,14 @@ TempDir::~TempDir() {
     }
 }
 
+const std::filesystem::path& TempDir::path() const noexcept {
+    return path_;
+}
+
+bool TempDir::valid() const noexcept {
+    return !path_.empty();
+}
+
 std::vector<FuzzTarget>& registry() {
     static std::vector<FuzzTarget> targets;
     return targets;
@@ -197,6 +207,25 @@ std::vector<FuzzTarget>& registry() {
 
 FuzzRegistrar::FuzzRegistrar(std::string name, std::string description, void (*fn)(FuzzContext&)) {
     registry().push_back(FuzzTarget{std::move(name), std::move(description), fn});
+}
+
+void fail_at(
+    const char* file,
+    int line,
+    std::string_view kind,
+    std::string_view detail
+) {
+    std::ostringstream oss;
+    oss << file << ':' << line << ": " << kind << ": " << detail;
+    throw FuzzFailure(oss.str());
+}
+
+void check_at(bool ok, const char* file, int line, const char* expr, std::string_view msg) {
+    if (!ok) {
+        std::ostringstream oss;
+        oss << "check failed (" << expr << "): " << msg;
+        fail_at(file, line, "assertion", oss.str());
+    }
 }
 
 } // namespace mod::fuzz

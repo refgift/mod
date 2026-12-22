@@ -169,9 +169,9 @@ CellGrid render(const Document& doc, const ViewState& state, int cols, int rows)
     }
 
     const int text_rows = (rows > 1) ? (rows - 1) : 0;
-    const int gutter = std::min(cols, gutter_width(doc.line_count(), state.show_line_numbers));
+    const int gutter = std::min(cols, gutter_width(doc.line_count(), state.port.show_line_numbers));
     const int text_cols = std::max(0, cols - gutter);
-    const int tab_width = state.tab_width > 0 ? state.tab_width : 4;
+    const int tab_width = state.port.tab_width > 0 ? state.port.tab_width : 4;
 
     bool has_sel = false;
     Position sel_a{};
@@ -195,7 +195,7 @@ CellGrid render(const Document& doc, const ViewState& state, int cols, int rows)
     };
 
     NestingCache local_cache;
-    NestingCache* active_cache = state.colorize
+    NestingCache* active_cache = state.port.colorize
                                      ? (state.nesting_cache ? state.nesting_cache : &local_cache)
                                      : nullptr;
 
@@ -218,9 +218,9 @@ CellGrid render(const Document& doc, const ViewState& state, int cols, int rows)
         }
     };
 
-    if (!state.word_wrap) {
+    if (!state.port.word_wrap) {
         for (int y = 0; y < text_rows; ++y) {
-            const std::size_t line_idx = state.scroll_row + static_cast<std::size_t>(y);
+            const std::size_t line_idx = state.port.scroll_row + static_cast<std::size_t>(y);
             for (int x = 0; x < cols; ++x) {
                 grid.hide(x, y, U' ');
             }
@@ -255,8 +255,8 @@ CellGrid render(const Document& doc, const ViewState& state, int cols, int rows)
                 if (cp == U'\t') {
                     const int spaces = tab_width - (vcol % tab_width);
                     for (int s = 0; s < spaces; ++s) {
-                        const int screen_x = gutter + (vcol - state.scroll_col);
-                        if (vcol >= state.scroll_col && screen_x < cols) {
+                        const int screen_x = gutter + (vcol - state.port.scroll_col);
+                        if (vcol >= state.port.scroll_col && screen_x < cols) {
                             grid.mark(screen_x, y, U' ');
                             grid.show(screen_x, y, q);
                         }
@@ -265,8 +265,8 @@ CellGrid render(const Document& doc, const ViewState& state, int cols, int rows)
                 } else {
                     const int w = utf8::codepoint_width(cp);
                     if (w > 0) {
-                        if (vcol >= state.scroll_col && vcol + w <= state.scroll_col + text_cols) {
-                            const int screen_x = gutter + (vcol - state.scroll_col);
+                        if (vcol >= state.port.scroll_col && vcol + w <= state.port.scroll_col + text_cols) {
+                            const int screen_x = gutter + (vcol - state.port.scroll_col);
                             grid.mark(screen_x, y, cp);
                             grid.show(screen_x, y, q);
                         }
@@ -274,14 +274,14 @@ CellGrid render(const Document& doc, const ViewState& state, int cols, int rows)
                     }
                 }
                 byte_pos += len;
-                if (vcol >= state.scroll_col + text_cols) {
+                if (vcol >= state.port.scroll_col + text_cols) {
                     break;
                 }
             }
 
             if (has_sel && line_idx >= sel_a.line && line_idx < sel_b.line) {
-                const int screen_x = gutter + (vcol - state.scroll_col);
-                if (vcol >= state.scroll_col && screen_x >= gutter && screen_x < cols) {
+                const int screen_x = gutter + (vcol - state.port.scroll_col);
+                if (vcol >= state.port.scroll_col && screen_x >= gutter && screen_x < cols) {
                     grid.mark(screen_x, y, U' ');
                     grid.show(screen_x, y, Quality::Selection);
                 }
@@ -291,14 +291,14 @@ CellGrid render(const Document& doc, const ViewState& state, int cols, int rows)
         if (text_rows > 0) {
             const std::string cur_line_text = doc.line_text(state.cursor.line);
             const int cur_vcol = utf8::visual_column(cur_line_text, state.cursor.col, tab_width);
-            doc_caret_y = (state.cursor.line >= state.scroll_row)
-                              ? static_cast<int>(state.cursor.line - state.scroll_row)
+            doc_caret_y = (state.cursor.line >= state.port.scroll_row)
+                              ? static_cast<int>(state.cursor.line - state.port.scroll_row)
                               : 0;
-            doc_caret_x = gutter + (cur_vcol - state.scroll_col);
+            doc_caret_x = gutter + (cur_vcol - state.port.scroll_col);
         }
     } else {
         int y = 0;
-        std::size_t line_idx = state.scroll_row;
+        std::size_t line_idx = state.port.scroll_row;
         while (y < text_rows && line_idx < doc.line_count()) {
             const std::string line = doc.line_text(line_idx);
             const auto segs = wrap_line(line, std::max(1, text_cols), tab_width);

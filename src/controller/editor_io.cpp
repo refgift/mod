@@ -34,7 +34,7 @@ void EditorOps::maybe_autosave(Editor& ed, bool timer_tick) {
     }
 }
 
-void EditorOps::do_save(Editor& ed) {
+void EditorOps::save(Editor& ed) {
     if (ed.save_blocked_) {
         ed.status_message_ = "Save blocked: file failed safety checks on load";
         return;
@@ -54,12 +54,12 @@ void EditorOps::do_save(Editor& ed) {
     ed.last_autosave_ = std::chrono::steady_clock::now();
     safety::remove_recovery_file(ed.filename_);
     if (ed.config_.persistent_undo) {
-        (void)safety::save_undo_history(ed.undo_, ed.doc_, ed.filename_, ed.config_.undo_dir);
+        (void)safety::save_undo_history(ed.undo_, safety::HistoryKey{ed.doc_, ed.filename_, ed.config_.undo_dir});
     }
     ed.status_message_ = "Saved " + ed.filename_.filename().string();
 }
 
-void EditorOps::do_restore_recovery(Editor& ed) {
+void EditorOps::restore_recovery(Editor& ed) {
     if (ed.filename_.empty() || !safety::has_recovery_file(ed.filename_)) {
         ed.status_message_ = "No recovery file";
         return;

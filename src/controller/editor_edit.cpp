@@ -59,7 +59,7 @@ void EditorOps::insert_at_cursor(Editor& ed, std::string_view text) {
     ed.view_.preferred_vcol = -1;
 }
 
-void EditorOps::do_backspace(Editor& ed) {
+void EditorOps::backspace(Editor& ed) {
     ed.view_.preferred_vcol = -1;
     ed.active_match_.reset();
     if (ed.selection_anchor_ && *ed.selection_anchor_ != ed.cursor_) {
@@ -80,7 +80,7 @@ void EditorOps::do_backspace(Editor& ed) {
     record_delete(ed, a, std::move(removed), before, ed.cursor_, next_gid(ed));
 }
 
-void EditorOps::do_delete(Editor& ed) {
+void EditorOps::delete_forward(Editor& ed) {
     ed.view_.preferred_vcol = -1;
     ed.active_match_.reset();
     if (ed.selection_anchor_ && *ed.selection_anchor_ != ed.cursor_) {
@@ -101,7 +101,7 @@ void EditorOps::do_delete(Editor& ed) {
     record_delete(ed, ed.cursor_, std::move(removed), before, ed.cursor_, next_gid(ed));
 }
 
-void EditorOps::do_delete_word_back(Editor& ed) {
+void EditorOps::delete_word_back(Editor& ed) {
     ed.view_.preferred_vcol = -1;
     ed.active_match_.reset();
     if (ed.selection_anchor_ && *ed.selection_anchor_ != ed.cursor_) {
@@ -110,7 +110,7 @@ void EditorOps::do_delete_word_back(Editor& ed) {
     }
     ed.selection_anchor_.reset();
     if (ed.cursor_.col == 0) {
-        do_backspace(ed);
+        backspace(ed);
         return;
     }
     const std::string line = ed.doc_.line_text(ed.cursor_.line);
@@ -122,7 +122,7 @@ void EditorOps::do_delete_word_back(Editor& ed) {
     record_delete(ed, a, std::move(removed), before, ed.cursor_, next_gid(ed));
 }
 
-void EditorOps::do_undo(Editor& ed) {
+void EditorOps::revert(Editor& ed) {
     ed.view_.preferred_vcol = -1;
     ed.selection_anchor_.reset();
     ed.active_match_.reset();
@@ -152,7 +152,7 @@ void EditorOps::do_undo(Editor& ed) {
     ed.modified_ = true;
 }
 
-void EditorOps::do_redo(Editor& ed) {
+void EditorOps::reapply(Editor& ed) {
     ed.view_.preferred_vcol = -1;
     ed.selection_anchor_.reset();
     ed.active_match_.reset();
