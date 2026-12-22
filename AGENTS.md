@@ -37,6 +37,7 @@ This is the C++ discipline `mod` is written under. Prefer it over cleverness, fr
 - Behavior that must stay true gets a **test** (`MOD_TEST`) or a **seed-reproducible fuzzer** (`MOD_FUZZ`). Prefer differential oracles (gap buffer vs `std::string`) over hand-wavy checks.
 - Standards first (ECMA-48), then documented private extensions (xterm/Kitty), then **labeled** compatibility shims (Haiku). Do not silently invent protocols.
 - After non-trivial edits: `gmake test`; memory-sensitive paths also `gmake sanitize` / targeted `gmake fuzz`.
+- Optional structural heat: the **quality boil loop** (see below) picks cold headers; heat must still obey change priority (functional → formal → cosmetic).
 
 ### What this rejects
 
@@ -125,6 +126,28 @@ gmake install         # PREFIX default /usr/local
 gmake doc             # install mod.1 man page
 ```
 
+### Quality boil loop (find work)
+
+External tool: `quality` ([refgift/quality](https://github.com/refgift/quality)) — software thermometer on headers (`.hpp` / `.h` / …). Higher °F is better; directory average is a progress signal.
+
+```bash
+quality . 2>&1 | sort -k2 -n | head -3   # coldest three (work queue)
+quality . 2>&1 | head -3                 # directory average °F
+```
+
+**Iterate:**
+
+1. Rank cold headers (`sort -k2 -n | head -3`).
+2. Heat the coldest with **real** structure (thin headers, shared helpers, fewer duplicate lines, honest comments) — not keyword games.
+3. `gmake test` (and targeted `gmake fuzz` when the path is undo/editor/safety).
+4. Re-rank; repeat until the floor is warm enough or only vocabulary/size floors remain.
+
+**What the score cares about (entropy → colder):** complexity keywords (`if`/`while`/`return`/… with **identifier boundaries** so `undo`/`noexcept` do not false-hit), duplicated long lines, LOC, low comment ratio (under 8% costs extra). Prefer moving logic and fat macros into `.cpp`; keep headers as contracts.
+
+**Mnemonic:** **h** in `.hpp` is the hot surface (declarations); **c** in `.cpp` is where cold implementation lives — the tool scores headers by design.
+
+**Do not:** rename domain words solely to game the meter, strip platform shims, or skip tests after a “heat” pass. Formal heat is fine; regress is not.
+
 Fuzz flags (pass via `FUZZ_ARGS`):
 
 ```bash
@@ -145,7 +168,7 @@ There is **no** formatter/linter config, **no** `compile_commands.json`, and **n
 
 ```
 src/
-  main.cpp              CLI + render/event loop only
+  main.cpp              CLI + session loop (step / frame / leave)
   version.hpp           kProgramName / kVersion
   model/                Document, GapBuffer, UndoLog, safety I/O
   view/                 CellGrid, pure render, nesting colorization
@@ -154,6 +177,7 @@ src/
   config/               mod.conf parse/load/defaults + palette
   util/                 utf8, base64, clipboard helpers
 tests/
+  test_framework.{hpp,cpp}  unit-test registry + EXPECT_* helpers
   test_*.cpp            unit tests (custom framework)
   fuzz/                 seed-reproducible property fuzzers
 Makefile                explicit source lists (not wildcards)
@@ -228,7 +252,7 @@ Default path: `$XDG_CONFIG_HOME/mod/mod.conf` or `~/.config/mod/mod.conf`. First
 
 ## Testing
 
-Custom header-only framework — no GoogleTest/Catch.
+Custom framework (no GoogleTest/Catch): macros in `tests/test_framework.hpp`, helpers in `tests/test_framework.cpp`.
 
 ```cpp
 #include "test_framework.hpp"
@@ -242,7 +266,7 @@ Registration is static via `Registrar`; `tests/test_main.cpp` walks `mod::test::
 
 Fuzz targets use `MOD_FUZZ(name, "description")` + `FUZZ_CHECK` / `FUZZ_CHECK_EQ` in `tests/fuzz/`. Registered names include: `gap_buffer`, `document`, `utf8`, `ansi_decoder`, `cell_grid_encoder`, `nesting`, `search`, `config`, `undo_safety`, `editor`. Prefer differential oracles and seed-reproducible `mod::fuzz::Rng` over ad-hoc `rand`.
 
-Headless pattern for editor tests: construct `Editor` with in-memory `Document`, feed `Event`s (`KeyEvent` / `PasteEvent` / …), assert via `document()`, `cursor()`, `render()`, `status_message()`, etc. No TTY required.
+Headless pattern for editor tests: construct `Editor` with in-memory `Document`, feed `Event`s via `step` (`KeyEvent` / `PasteEvent` / …), assert via `document()`, `cursor()`, `frame()`, `status_message()`, etc. No TTY required. Setup helpers: `goto_position`, `set_colorize`, `set_word_wrap`; durability edge: `leave(clean_quit)`.
 
 After non-trivial changes: `gmake test` at minimum; touch memory/UB-sensitive paths with `gmake sanitize` and relevant `gmake fuzz FUZZ_ARGS='--target …'`.
 
